@@ -4,7 +4,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 runtime=26.08
 sdk="org.freedesktop.Sdk/x86_64/$runtime"
 platform="org.freedesktop.Platform/x86_64/$runtime"
-llvm=llvm22
+llvm=llvm23
 build_directory="$root/build/steamdeck"
 game="$build_directory/Release/smbd"
 [[ $(uname -s):$(uname -m) == Linux:x86_64 ]] || { echo 'Steam Deck setup requires Linux x86-64.' >&2; exit 1; }
@@ -36,12 +36,12 @@ case ${1:-} in
         export JAVA_HOME=/usr/lib/sdk/openjdk21
         export PATH="$JAVA_HOME/bin:$PATH"
         # Keep build-only headers and libraries inside the user's source tree.
-        spirv="$root/build/deps/spirv-headers-steamdeck"
+        spirv="$root/build/deps/spirv-headers-1.4.363.0"
         if [[ ! -f $spirv/include/spirv/unified1/spirv.h ]]; then
-            archive="$root/build/deps/spirv-headers-steamdeck.tar.gz"
-            checksum=1b220e3eec1714f0451b0e3652979bd280edf10893f617837b88e6359a804ded
+            archive="$root/build/deps/spirv-headers-1.4.363.0.tar.gz"
+            checksum=5b3a0d099f5c7649e29c0938476c462e71d66ad89a0bde42fa1ba3eb476956c9
             mkdir -p -- "$spirv"
-            curl -fL --retry 2 https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/04f10f650d514df88b76d25e83db360142c7b174 -o "$archive.download"
+            curl -fL --retry 2 https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/refs/tags/vulkan-sdk-1.4.363.0 -o "$archive.download"
             printf '%s  %s\n' "$checksum" "$archive.download" | sha256sum --status -c
             mv -f -- "$archive.download" "$archive"
             tar -xzf "$archive" --strip-components=1 -C "$spirv"

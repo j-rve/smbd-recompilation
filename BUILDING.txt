@@ -168,7 +168,7 @@ in knowledge for the current execution boundary; initial_coverage.json is histor
 Linux x86-64 and Steam Deck
 
 On desktop Linux, use a glibc-based distribution with Clang 19 or newer,
-LLD, Ninja, Git, and a Vulkan 1.4 driver compatible with DXVK Native 3.1.1.
+LLD, Ninja, Git, and a Vulkan 1.4 driver compatible with DXVK Native 3.2.1.
 The following command installs the prerequisites on Ubuntu 24.04.
 
   sudo apt install build-essential clang-19 lld-19 ninja-build git curl pkg-config patch \
@@ -180,7 +180,7 @@ The following command installs the prerequisites on Ubuntu 24.04.
     liblzma-dev xz-utils
 
 Ensure clang, clang++ and ld.lld select the installed LLVM toolchain on PATH.
-If CMake 4.2 or newer is unavailable, setup fetches the verified CMake 4.4.5
+If CMake 4.2 or newer is unavailable, setup fetches the verified CMake 4.5.1
 archive into build/deps. The build uses up to three compiler and ThinLTO
 workers: one per CPU thread and per 4 GiB of memory (Steam Deck: three). Set
 SMBD_BUILD_WORKERS=1, 2 or 3 to choose.
@@ -193,15 +193,15 @@ on a Linux-formatted microSD card. Run the same setup command from Desktop Mode.
 SteamOS selects the Steam Deck build automatically. On other x86-64 Linux
 handhelds, pass --steamdeck to Install.sh to use that build.
 
-Steam Deck setup installs the Freedesktop 26.08 runtime and SDK, LLVM 22 and
+Steam Deck setup installs the Freedesktop 26.08 runtime and SDK, LLVM 23 and
 OpenJDK 21 through Flatpak --user. It leaves the SteamOS system partition
 read-only. Allow space for the SDK, extracted assets and native build. Add the
 Super Monkey Ball Deluxe application menu entry to Steam as a non-Steam game.
 Leave the compatibility-tool override disabled. DXVK Native uses Vulkan
 directly, and SDL3 handles Steam Input, display and audio.
 The launcher retains Steam's XWayland display and allows abstract X11 sockets,
-as required by Gaming Mode on some handhelds. The DXVK build includes upstream
-swapchain resize fix 3dbf33cb for sharp presentation after Wayland resizes.
+as required by Gaming Mode on some handhelds. DXVK Native is built from the same
+stable source release as its headers. It includes the Wayland resize fix.
 
 Desktop Linux keeps the game, settings, saves and logs under build/linux/Release.
 The Deck setup uses build/steamdeck/Release and launches through the Flatpak

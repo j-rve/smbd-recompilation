@@ -21,16 +21,17 @@ if(NOT EXISTS "${muon}")
 endif()
 file(MAKE_DIRECTORY "${SMBD_WORK}/pkgconfig" "${SMBD_WORK}/lib")
 file(WRITE "${SMBD_WORK}/pkgconfig/sdl3.pc"
-    "Name: SDL3\nDescription: Shared SDL3 built by Super Monkey Ball Deluxe\nVersion: 3.4.20\nLibs: -L\"${SMBD_SDL_LIB}\" -lSDL3\nCflags: -I\"${SMBD_SDL_INCLUDE}\"\n")
+    "Name: SDL3\nDescription: Shared SDL3 built by Super Monkey Ball Deluxe\nVersion: ${SMBD_SDL_VERSION}\nLibs: -L\"${SMBD_SDL_LIB}\" -lSDL3\nCflags: -I\"${SMBD_SDL_INCLUDE}\"\n")
 set(ENV{PKG_CONFIG_PATH} "${SMBD_WORK}/pkgconfig:$ENV{PKG_CONFIG_PATH}")
 smbd_run("${SMBD_DXVK_SOURCE}" "${muon}" setup -W -Dbuildtype=release -Ddebug=false -Db_ndebug=if-release
     "-Dcpp_link_args=['-Wl,-rpath,$ORIGIN']"
     -Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false
-    -Dnative_sdl3=enabled -Dnative_sdl2=disabled -Dnative_glfw=disabled "${SMBD_WORK}/dxvk")
+    -Dnative_sdl3=enabled -Dnative_sdl2=disabled -Dnative_glfw=disabled
+    -Dnative_xcb=disabled -Dnative_wayland=disabled "${SMBD_WORK}/dxvk")
 smbd_run("${SMBD_DXVK_SOURCE}" "${SMBD_NINJA}" -C "${SMBD_WORK}/dxvk" -j${SMBD_JOBS}
-    src/d3d11/libdxvk_d3d11.so.0.30101 src/dxgi/libdxvk_dxgi.so.0.30101)
+    src/d3d11/libdxvk_d3d11.so.${SMBD_DXVK_SO_VERSION} src/dxgi/libdxvk_dxgi.so.${SMBD_DXVK_SO_VERSION})
 foreach(component IN ITEMS d3d11 dxgi)
-    set(name "libdxvk_${component}.so.0.30101")
+    set(name "libdxvk_${component}.so.${SMBD_DXVK_SO_VERSION}")
     file(COPY_FILE "${SMBD_WORK}/dxvk/src/${component}/${name}" "${SMBD_WORK}/lib/${name}")
     if(SMBD_STRIP)
         smbd_run("${SMBD_WORK}/lib" "${SMBD_STRIP}" --strip-unneeded "${name}")

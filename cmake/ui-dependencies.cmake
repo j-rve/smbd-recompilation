@@ -19,13 +19,14 @@ else()
     set(SDL_STATIC OFF CACHE BOOL "" FORCE)
     set(SDL_VULKAN ON CACHE BOOL "" FORCE)
 endif()
+set(smbd_sdl_version 3.4.22)
 FetchContent_Declare(sdl3
-    URL https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.20
-    URL_HASH SHA256=5CB56D4223A41283F3C2BAF6F1263FBA171692409AE405A50417A7C8E7E28DEB
+    URL https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-${smbd_sdl_version}
+    URL_HASH SHA256=57F2E10625FCC9190E3393D1C28DC9162E86C72414C50FFF679D3E3C3519C349
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
 FetchContent_Declare(imgui
-    URL https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v1.93.0
-    URL_HASH SHA256=F7BF6BC76E5D79D40D751096663E6C5D18DAF08129DD52E7F7B09E4251C8EEEE
+    URL https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v1.93.1
+    URL_HASH SHA256=AB054563B427B32D3096A1BD975813D355AAABECFEB537F13CFDA9D1DEDFE2AF
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
 FetchContent_MakeAvailable(imgui)
 if(SMBD_BATCH OR SMBD_LINUX_INSTALLER)

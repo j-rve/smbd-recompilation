@@ -152,7 +152,7 @@ Their original licenses remain in the verified tool archives and installations.
 
 
 SDL3: https://github.com/libsdl-org/SDL
-Pinned release: 3.4.20.
+Pinned release: 3.4.22.
 
 Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
 
@@ -172,10 +172,15 @@ freely, subject to the following restrictions:
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 
-Dear ImGui 1.93.0 (MIT): https://github.com/ocornut/imgui
-DXVK Native 3.1.1 (zlib), with upstream resize fix 3dbf33cb:
+Dear ImGui 1.93.1 (MIT): https://github.com/ocornut/imgui
+DXVK Native 3.2.1 (zlib):
 https://github.com/doitsujin/dxvk
-vkd3d-shader 2.1 (LGPL-2.1-or-later), with the local patches under cmake/:
+libdisplay-info 0.4.0 (MIT license above), with a Perl generator for the vendor table:
+Copyright (c) 2022 The libdisplay-info Contributors
+https://gitlab.freedesktop.org/emersion/libdisplay-info
+The monitor vendor table uses hwdata v0.414 pnp.ids (GPL-2.0-or-later or XFree86 1.0):
+https://github.com/vcrhonek/hwdata/tree/v0.414
+vkd3d-shader 2.2 (LGPL-2.1-or-later), with the local patches under cmake/:
 https://gitlab.winehq.org/wine/vkd3d
 Muon 0.7.1 (GPL-3.0-only) is used to build DXVK Native:
 https://github.com/muon-build/muon
