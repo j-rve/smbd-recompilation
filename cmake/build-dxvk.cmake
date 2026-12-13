@@ -4,7 +4,11 @@ function(smbd_run directory)
 endfunction()
 set(ENV{CC} "${SMBD_CC}")
 set(ENV{CXX} "${SMBD_CXX}")
-set(ENV{GIT_CEILING_DIRECTORIES} "${SMBD_DXVK_SOURCE}:${SMBD_MUON_SOURCE}")
+# Git only checks the ceiling while walking up from its working directory.
+# Stop both source and build lookups before they inherit the game's Git tag
+# as DXVK's version and shader cache identifier.
+cmake_path(GET SMBD_DXVK_SOURCE PARENT_PATH deps_dir)
+set(ENV{GIT_CEILING_DIRECTORIES} "${deps_dir}")
 set(ENV{PATH} "${SMBD_WORK}/muon:$ENV{PATH}")
 set(muon "${SMBD_WORK}/muon/muon")
 if(NOT SMBD_JOBS MATCHES "^[123]$")
