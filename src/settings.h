@@ -18,7 +18,7 @@ class DiscordPresence;
 class Renderer;
 std::string check_presentation(const std::filesystem::path&,const std::filesystem::path& xbe={},const std::filesystem::path& disc={});
 struct Settings {
-    std::array<char,2048> executable{},disc{};
+    std::array<char,settings_path_capacity> executable{},disc{};
     bool show_fps=false,muted=false,mute_on_focus_loss=true,vsync=false,fullscreen=false;
     bool unlimited_render_distance=false,upscaled_movies=false,upscaled_hud=false,corrected_subtitles=true;
     bool classic_rolling_sound=false;
@@ -82,6 +82,6 @@ private:
     void refresh_options();
     void refresh_scale();
     void show_cursor();
-    bool browse(std::array<char,2048>&,bool);
+    bool browse(std::array<char,settings_path_capacity>&,bool);
 };
 }

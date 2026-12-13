@@ -217,7 +217,9 @@ void reports(const Data& data,const std::filesystem::path& directory) {
         const auto& r=data.resources[i];if(i) file<<',';
         file<<std::format("{{\"time_ns\":{},\"valid_flags\":{},\"working_set_bytes\":{},\"private_bytes\":{},\"process_cpu_ns\":{},\"main_thread_cpu_ns\":{},\"read_bytes\":{},\"write_bytes\":{},\"page_faults\":{},\"handles\":{},\"local_gpu_bytes\":{},\"local_gpu_budget\":{},\"shared_gpu_bytes\":{},\"texture_view_count\":{},\"target_count\":{},\"texture_source_bytes\":{},\"target_budget_bytes\":{}}}",r.time,r.valid,r.working_set,r.private_bytes,r.process_cpu_ns,r.main_cpu_ns,r.read_bytes,r.write_bytes,r.page_faults,r.handles,r.local,r.budget,r.shared,r.textures,r.targets,r.texture_bytes,r.target_bytes);
     }
-    file<<"]}\n";if(!file || !text) throw std::runtime_error("Performance report write failed");
+    file<<"]}\n";
+    file.close();text.close();
+    if(!file || !text) throw std::runtime_error("Performance report write failed");
 }
 }
 struct Performance::State {

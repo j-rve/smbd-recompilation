@@ -31,13 +31,14 @@ Settings::Settings(std::filesystem::path base):root(std::move(base)) {
 }
 void Settings::load(const std::filesystem::path& path) {
     if(!std::filesystem::exists(path)) return;
-    if(std::filesystem::file_size(path)>16384) throw std::runtime_error("Settings file exceeds 16 KiB");
-    std::ifstream input(path);std::string line;
+    if(std::filesystem::file_size(path)>settings_byte_limit) throw std::runtime_error("Settings file exceeds 16 KiB");
+    std::ifstream input(path,std::ios::binary);std::string line;
     while(std::getline(input,line)) {
         if(line.empty() || line[0]=='#') continue;
         if(line.back()=='\r') line.pop_back();const auto split=line.find('=');
         if(split==std::string::npos) continue;
         const auto name=line.substr(0,split),value=line.substr(split+1);
+        if(value.contains('\0')) throw std::runtime_error("Settings contain an embedded zero byte");
         if(name=="executable") {copy_text(executable.data(),executable.size(),value);continue;}
         if(name=="disc") {copy_text(disc.data(),disc.size(),value);continue;}
         int number=0;const auto parsed=std::from_chars(value.data(),value.data()+value.size(),number);
@@ -64,6 +65,7 @@ void Settings::load(const std::filesystem::path& path) {
             else if(name=="pad_"+std::string(control_actions[i].id) && valid_pad_binding(number)) bindings[i].gamepad=number;
         }
     }
+    if(input.bad() || !input.eof()) throw std::runtime_error("Cannot read settings");
 }
 void Settings::save(const std::filesystem::path& path) const {
     auto text=std::format("executable={}\ndisc={}\nshow_fps={}\nvolume={}\nmuted={}\nmute_on_focus_loss={}\naspect={}\nvsync={}\nfullscreen={}\nresolution={}\nrefresh_rate={}\nantialiasing={}\nanisotropy={}\nunlimited_render_distance={}\nupscaled_movies={}\nupscaled_hud={}\ncorrected_subtitles={}\nclassic_rolling_sound={}\ndiscord_presence={}\n",
@@ -83,8 +85,7 @@ void Settings::save(const std::filesystem::path& path) const {
 void Settings::validate() const {
     Xbe image(executable_path());
     if(!image.supported()) throw std::runtime_error("Select the supported US Xbox release of Super Monkey Ball Deluxe");
-    Disc source(disc_path());const auto entry=source.find("default.xbe");
-    if(source.sha256(entry)!=image.sha256) throw std::runtime_error("The disc image and game executable do not match");
+    Disc source(disc_path());source.verified_executable();
 }
 float Settings::output_gain(bool focused) const {return muted || (mute_on_focus_loss && !focused)?0.0f:volume/100.0f;}
 float Settings::display_aspect() const {return aspect==2?21.0f/9:aspect==1?16.0f/9:4.0f/3;}
@@ -189,7 +190,7 @@ std::string check_presentation(const std::filesystem::path& directory,const std:
     if(!xbe.empty()) {
         Xbe image(xbe);if(!image.supported()) throw std::runtime_error("Live presentation checks require the verified game executable");
         std::vector<std::byte> ram(64*1024*1024);
-        image.load(std::span(ram).subspan(image.base,image.image_size));Memory memory(0,ram);
+        image.load_into_ram(ram);Memory memory(0,ram);
         Renderer renderer(640,480,false,Renderer::debug_layer_available);
         renderer.attach_window(window.get());
         Xbox* running=nullptr;std::uint64_t frames=0;
@@ -424,7 +425,7 @@ struct SettingsUi::FileDialog {
     bool disc=false,done=false;
 };
 #endif
-bool SettingsUi::browse(std::array<char,2048>& value,bool disc) {
+bool SettingsUi::browse(std::array<char,settings_path_capacity>& value,bool disc) {
     try {
 #ifdef _WIN32
     std::array<wchar_t,32768> path{};const auto initial=wide(value.data());

@@ -129,35 +129,28 @@ fs::path installation_root(const fs::path& chosen) {
     return root;
 }
 bool empty_installation_folder(const fs::path& root) {
-    for(const auto& item:fs::directory_iterator(root)) {
-        const auto name=item.path().filename().native();
-        if(name!=".setup-lock" && !name.starts_with(".installing-")) return false;
-    }
+    for(const auto& item:fs::directory_iterator(root))
+        if(item.is_symlink() || !item.is_directory() || !smbd::install_staging(item.path())) return false;
     return true;
 }
 struct SetupLock {
-    fs::path path;int handle=-1;
-    explicit SetupLock(const fs::path& root):path(root/".setup-lock") {
-        // A finishing setup unlinks its lock file, so a lock taken on an
-        // unlinked file proves nothing: retry until it is the current file.
-        for(unsigned attempt=0;attempt<8;++attempt) {
-            handle=open(path.c_str(),O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
-            if(handle<0 || flock(handle,LOCK_EX|LOCK_NB)!=0) break;
-            struct stat locked{},current{};
-            if(fstat(handle,&locked)==0 && lstat(path.c_str(),&current)==0 && locked.st_dev==current.st_dev && locked.st_ino==current.st_ino) return;
-            close(std::exchange(handle,-1));
-        }
+    int handle;
+    explicit SetupLock(const fs::path& root) {
+        // Lock the directory itself. A pre-existing .setup-lock can belong
+        // to the user, and unlinking a lock file can split competing locks.
+        handle=open(root.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+        if(handle>=0 && flock(handle,LOCK_EX|LOCK_NB)==0) return;
         if(handle>=0) close(handle);
         throw std::runtime_error("Another setup may be using this folder. Close it and try again.");
     }
-    ~SetupLock() {unlink(path.c_str());close(handle);}
+    ~SetupLock() {close(handle);}
     SetupLock(const SetupLock&)=delete;SetupLock& operator=(const SetupLock&)=delete;
 };
 void remove_stale_staging(const fs::path& root) {
     // Holding the folder lock proves no other setup owns these directories.
     std::vector<fs::path> stale;
     for(const auto& item:fs::directory_iterator(root))
-        if(item.path().filename().native().starts_with(".installing-") && item.is_directory() && !item.is_symlink()) stale.push_back(item.path());
+        if(!item.is_symlink() && item.is_directory() && smbd::install_staging(item.path())) stale.push_back(item.path());
     for(const auto& path:stale) fs::remove_all(path);
 }
 class Decoder {
@@ -342,6 +335,7 @@ std::set<fs::path> installed_files(const fs::path& root,bool removing=false) {
         "This folder belongs to another program. Choose an empty installation folder.");
     std::set<fs::path> files;
     while(std::getline(input,line)) files.insert(smbd::install_relative_path(line,true));
+    if(input.bad() || !input.eof()) throw std::runtime_error("Cannot read the installation manifest.");
     return files;
 }
 bool linked(const fs::path& path) {return fs::weakly_canonical(path)!=path;}
@@ -353,7 +347,10 @@ void install(const fs::path& source,const fs::path& chosen,bool copy_disc,std::o
     const auto iso=fs::absolute(expand(smbd::path_text(source)));
     const auto root=installation_root(chosen);
     if(fs::exists(root) && !fs::is_directory(root)) throw std::runtime_error("Choose a folder for the game, not a file.");
-    if(fs::exists(root) && !empty_installation_folder(root) && !fs::exists(root/"install-manifest.txt"))
+    report(1,0,"Checking your game image");smbd::verify_install_disc(iso);cancellation();report(1,100,"Game image verified");
+    fs::create_directories(root);
+    SetupLock lock(root);
+    if(!fs::exists(root/"install-manifest.txt") && !empty_installation_folder(root))
         throw std::runtime_error("Choose an empty folder, or the folder containing an existing installation.");
     const auto previous_files=fs::exists(root/"install-manifest.txt")?installed_files(root):std::set<fs::path>{};
     const auto entries=payload();
@@ -364,9 +361,6 @@ void install(const fs::path& source,const fs::path& chosen,bool copy_disc,std::o
     }
     for(const auto& file:previous_files) if(linked((root/file).parent_path())) throw std::runtime_error("An application folder crosses a symbolic link.");
     if(linked(root/"data/local")) throw std::runtime_error("The game-data folder crosses a symbolic link.");
-    report(1,0,"Checking your game image");smbd::verify_install_disc(iso);cancellation();report(1,100,"Game image verified");
-    fs::create_directories(root);
-    SetupLock lock(root);
     remove_stale_staging(root);
     const auto staging=root/std::format(".installing-{}",getpid());
     if(!fs::create_directory(staging)) throw std::runtime_error("An installation is already using this folder.");
@@ -379,6 +373,7 @@ void install(const fs::path& source,const fs::path& chosen,bool copy_disc,std::o
                 fs::remove_all(path,error);
         }
     } cleanup{staging,root};
+    smbd::mark_install_staging(staging);
     report(2,0,"Installing application files");extract_payload(staging,entries);
     report(2,100,"Checking system libraries");check_runtime(staging);cancellation();
     const auto preferences=root/"data/local/settings.cfg";
@@ -467,15 +462,7 @@ Defaults defaults() {
             result.desktop=entry_location(desktop_folder()/entry_name)==result.folder;
         }
     }
-    if(fs::exists(result.folder/"data/local/game.iso") && result.copy) result.iso=result.folder/"data/local/game.iso";
-    else {
-        const auto settings=result.folder/"data/local/settings.cfg";
-        if(fs::exists(settings) && fs::file_size(settings,error)<16384) {
-            std::ifstream input(settings);std::string line;
-            while(std::getline(input,line)) if(line.starts_with("disc=")) result.iso=result.folder/smbd::utf8_path(line.substr(5));
-        }
-    }
-    if(!result.iso.empty() && !fs::exists(result.iso)) result.iso.clear();
+    result.iso=smbd::installed_disc(result.folder,result.copy);
     return result;
 }
 

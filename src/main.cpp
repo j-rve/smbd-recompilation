@@ -304,7 +304,7 @@ int run(int argc,char** argv,bool restarting=false) {
     startup_phase("game requested");
     smbd::Xbe image(settings.executable_path());
     std::vector<std::byte> ram(64*1024*1024);
-    image.load(std::span(ram).subspan(image.base,image.image_size));
+    image.load_into_ram(ram);
     startup_phase("executable loaded");
     smbd::Memory memory(0,ram);
     WriteWatches active_watches;
@@ -624,11 +624,13 @@ int run(int argc,char** argv,bool restarting=false) {
         std::ofstream output(call_trace,std::ios::binary|std::ios::trunc);
         output.exceptions(std::ios::failbit|std::ios::badbit);
         output<<smbd::call_trace_report(image.sha256)<<'\n';
+        output.close();
     }
     if(!report.empty()) {
         std::ofstream output(report,std::ios::binary|std::ios::trunc);
         output.exceptions(std::ios::failbit|std::ios::badbit);
         output<<smbd::boot_report(image,result)<<'\n';
+        output.close();
     }
     if(result.boundary!="Native window closed" && !automated) {
         running->output_gain(0);ui.visible=true;ui.category=6;ui.message("Game stopped: "+result.boundary);
@@ -681,7 +683,7 @@ int run(int argc,char** argv,bool restarting=false) {
         (performance_output.empty() || !last_performance.empty()) &&
         (!stop_after_input || automation->finished()) &&
         (frame_capture.empty() || (automatic_capture_requested && xbox.capture_status().directory==std::filesystem::absolute(frame_capture) &&
-            xbox.capture_status().complete && window_capture_error.empty()))?0:3;
+            xbox.capture_status().complete && !xbox.capture_status().truncated && pending_window_capture.empty() && window_capture_error.empty()))?0:3;
 }
 }
 int game_main(int argc,char** argv) {

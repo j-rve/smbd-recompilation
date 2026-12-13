@@ -301,7 +301,10 @@ struct Gpu::Impl {
         for(;i+8<=texture.size;i+=8) {std::uint64_t value;std::memcpy(&value,bytes+i,8);mix(value);}
         for(;i<texture.size;++i) mix(std::to_integer<std::uint64_t>(bytes[i])|0x100);
         texture.hud=true;renderer.interface_texture(texture.identifier,content|1);
-        if(capture_active) capture_try([&] {capture_record(std::format("{{\"type\":\"interface\",\"resource\":{}}}",texture.identifier));});
+        // The first texture record includes its HUD flag. A separate update
+        // only makes sense once the replay has seen that texture.
+        if(capture_active && capture_textures.contains(texture.identifier))
+            capture_try([&] {capture_record(std::format("{{\"type\":\"interface\",\"resource\":{}}}",texture.identifier));});
     }
     struct TextureBinding {TextureKey key;Float4 scale;std::uint32_t id;};
     std::array<TextureBinding,4> texture_bindings{};

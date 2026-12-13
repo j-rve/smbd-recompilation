@@ -17,8 +17,9 @@ struct GameActivity {
     std::int16_t floor=0,world=0,stage=0,scene=0;
     bool operator==(const GameActivity&) const=default;
 };
-inline constexpr std::size_t game_activity_bytes=0x6C9368; // Guest RAM prefix that holds every field.
+class File;
 GameActivity read_game_activity(std::span<const std::byte> ram);
+GameActivity read_game_activity(File& snapshot);
 
 struct PresenceText {
     std::string details,state;

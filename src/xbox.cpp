@@ -81,7 +81,9 @@ std::string folded(std::string_view text) {
     return result;
 }
 bool wildcard(std::string_view pattern,std::string_view name) {
-    if(pattern=="*.*") pattern="*";
+    // XAPI 3089F2..308A09 turns *.* into a zero-length STRING, then
+    // passes its address (not a null pointer) to NtQueryDirectoryFile.
+    if(pattern.empty() || pattern=="*.*" || pattern=="*") return true;
     const auto a=folded(pattern),b=folded(name);
     std::size_t i=0,j=0,star=std::string::npos,matched=0;
     while(j<b.size()) {
@@ -318,8 +320,7 @@ struct Xbox::State {
         frame_step={};reset_frame_history();
         if(!disc_path.empty()) {
             disc=std::make_unique<Disc>(disc_path);
-            const auto executable=disc->find("default.xbe");
-            if(disc->sha256(executable)!=image.sha256) throw std::runtime_error("Mounted disc executable does not match the verified target");
+            disc->verified_executable();
             disc_io=std::make_shared<OpenFile>();
             disc_io->native=CreateFileW(disc_path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
                 FILE_FLAG_OVERLAPPED|FILE_FLAG_RANDOM_ACCESS,nullptr);
@@ -1826,20 +1827,25 @@ struct Xbox::State {
         if(!host.platform) throw NativeBoundary(address,"native platform function is not bound");
         host.platform(cpu,memory,address);
     }
-    std::uint32_t open_writable(Cpu& cpu,const std::string& name,unsigned options_index,unsigned share_index,std::uint32_t disposition,std::uint32_t& information) {
+    std::uint32_t open_writable(Cpu& cpu,const std::string& name,std::uint32_t access,std::uint32_t options,
+                                std::uint32_t share,std::uint32_t disposition,std::uint32_t& information) {
         const auto path=writable_path(name);
         if(!path) return name_not_found;
-        const auto access=file_access(argument(cpu,1)),options=argument(cpu,options_index),share=argument(cpu,share_index);
-        if(disposition>5 || share>7) return invalid_parameter;
         auto attributes=GetFileAttributesW(path->c_str());
         const bool existed=attributes!=INVALID_FILE_ATTRIBUTES;
+        // Check the guest request before creating a directory or opening a
+        // truncating native descriptor. POSIX O_RDONLY alone cannot guard either.
+        if((options&0x1000) && !(access&DELETE)) return access_denied;
+        if(existed && disposition==2) return 0xC0000035;
+        if(existed && disposition==0 && !(access&DELETE)) return access_denied;
+        if(existed && disposition>=4 && !(access&FILE_WRITE_DATA)) return access_denied;
         if((options&1) && !existed && (disposition==2 || disposition==3)) {
             if(!CreateDirectoryW(path->c_str(),nullptr)) return file_error(GetLastError());
             attributes=GetFileAttributesW(path->c_str());
-        } else if((options&1) && existed && disposition==2) return 0xC0000035;
+        }
         const bool directory=attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_DIRECTORY)!=0;
         if((options&1) && !directory) return existed?0xC0000103:0xC000003A;
-        if((options&0x40) && directory) return 0xC00000BA;
+        if(directory && ((options&0x40) || disposition==0 || disposition>=4)) return 0xC00000BA;
         constexpr DWORD creation[]={CREATE_ALWAYS,OPEN_EXISTING,CREATE_NEW,OPEN_ALWAYS,TRUNCATE_EXISTING,CREATE_ALWAYS};
         const auto mode=directory?OPEN_EXISTING:creation[disposition];
         const auto flags=FILE_FLAG_BACKUP_SEMANTICS|((options&0x1000)?FILE_FLAG_DELETE_ON_CLOSE:0U)|
@@ -1950,10 +1956,6 @@ struct Xbox::State {
             signal(object.address+0x38);
             io_complete(cpu,result);trace_io(cpu,write?236:219,result,0,file.path,file.options,length,offset,output);return result;
         };
-        if(!valid_file_transfer(file,offset,length)) return fail(invalid_parameter);
-        if(file.entry.directory() && !file.device) return fail(0xC00000BA);
-        if(write && file.native==INVALID_HANDLE_VALUE) return fail(write_protected);
-        if(!write && !(file.access&(0x80000000U|1U))) return fail(access_denied);
         memory.access(status,8);const auto buffer=memory.access(output,length);
         const auto size=file_size(file);
         if(!length) return fail(success);
@@ -2040,20 +2042,21 @@ struct Xbox::State {
     std::uint32_t open_file(Cpu& cpu,unsigned options_index,unsigned share_index,std::uint32_t disposition,std::uint32_t& information) {
         const auto name=object_name(argument(cpu,2));
         if(!name) return invalid_parameter;
+        const auto access=file_access(argument(cpu,1)),options=argument(cpu,options_index),share=argument(cpu,share_index);
+        if(disposition>5 || share>7 || (options&0x30)==0x30 || ((options&0x30) && !(access&SYNCHRONIZE)) ||
+           ((options&1) && ((options&0x40) || disposition==0 || disposition>=4))) return invalid_parameter;
         const auto relative=disc_path(*name);
-        if(!relative) return open_writable(cpu,*name,options_index,share_index,disposition,information);
+        if(!relative) return open_writable(cpu,*name,access,options,share,disposition,information);
         if(!disc) return no_media;
         const auto entry=disc->lookup(*relative);
         if(!entry) return name_not_found;
-        const auto access=file_access(argument(cpu,1)),options=argument(cpu,options_index),share=argument(cpu,share_index);
-        if(disposition>5 || share>7) return invalid_parameter;
         if(disposition==2) return 0xC0000035; // FILE_CREATE on an existing path.
         if(disposition!=1 && disposition!=3) return write_protected;
         if(access&(DELETE|FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_WRITE_EA|FILE_WRITE_ATTRIBUTES)) return access_denied;
         if((options&1) && !entry->directory()) return 0xC0000103;
         if((options&0x40) && entry->directory()) return 0xC00000BA;
         if(options&0x1000) return write_protected; // Delete on close.
-        auto share_path=folded(*name);
+        auto share_path="\\DEVICE\\CDROM0\\"+folded(*relative);
         for(const auto& [handle,existing]:handles) if(existing.kind==Object::Kind::file && existing.file->share_path==share_path) {
             if((access&file_share_read_rights) && (existing.file->access&file_share_read_rights) &&
                 (!(existing.file->share&1) || !(share&1))) return 0xC0000043;
@@ -2207,37 +2210,29 @@ struct Xbox::State {
                 const auto output=argument(cpu,5),length=argument(cpu,6),offset_pointer=argument(cpu,7);
                 auto offset=offset_pointer?memory.load<std::uint64_t>(offset_pointer):UINT64_MAX-1;
                 if(offset==UINT64_MAX-1) offset=file.position;
-                bool append_only=false;
-                if constexpr(Ordinal==236) {
-                    // Append-only handles ignore the caller's offset and need no seek.
-                    append_only=(file.access&4U) && !(file.access&(GENERIC_WRITE|GENERIC_ALL|2U));
-                    if(append_only || offset==UINT64_MAX) offset=file_size(file);
-                }
+                constexpr auto transfer_rights=Ordinal==219?FILE_READ_DATA:(FILE_WRITE_DATA|FILE_APPEND_DATA);
+                const bool append_only=Ordinal==236 && (file.access&FILE_APPEND_DATA) && !(file.access&FILE_WRITE_DATA);
+                if(Ordinal==236 && (append_only || offset==UINT64_MAX) && (file.access&transfer_rights)) offset=file_size(file);
                 trace_buffer=output;trace_requested=length;trace_offset=offset;
-                if(!(file.options&0x30)) {
+                if(file.entry.directory() && !file.device) result=0xC00000BA;
+                else if(Ordinal==236 && file.native==INVALID_HANDLE_VALUE) result=write_protected;
+                else if(!(file.access&transfer_rights)) result=access_denied;
+                else if(!valid_file_transfer(file,offset,length)) result=invalid_parameter;
+                else if(!(file.options&0x30)) {
                     finish(cpu,cleanup,queue_io(cpu,found->second,Ordinal==236,offset));return;
-                }
-                if(!valid_file_transfer(file,offset,length)) result=invalid_parameter;
-                else if(file.native!=INVALID_HANDLE_VALUE) {
-                    if(file.entry.directory()) result=0xC00000BA;
+                } else if(file.native!=INVALID_HANDLE_VALUE) {
+                    const LARGE_INTEGER position{.QuadPart=static_cast<LONGLONG>(offset)};
+                    if(!append_only && !SetFilePointerEx(file.native,position,nullptr,FILE_BEGIN)) result=file_error(GetLastError());
                     else {
-                        const LARGE_INTEGER position{.QuadPart=static_cast<LONGLONG>(offset)};
-                        if(!append_only && !SetFilePointerEx(file.native,position,nullptr,FILE_BEGIN)) result=file_error(GetLastError());
-                        else {
-                            const auto buffer=memory.access(output,length);
-                            BOOL completed;DWORD native_written=0;
-                            if constexpr(Ordinal==219) completed=ReadFile(file.native,buffer,length,&native_written,nullptr);
-                            else completed=WriteFile(file.native,buffer,length,&native_written,nullptr);
-                            written=native_written;
-                            if(!completed) result=file_error(GetLastError());
-                            else if constexpr(Ordinal==219) {if(!written && length) result=end_of_file;}
-                            if(completed) {file.position=offset+written;memory.store<std::uint64_t>(found->second.address+0x14,file.position);}
-                        }
+                        const auto buffer=memory.access(output,length);
+                        BOOL completed;DWORD native_written=0;
+                        if constexpr(Ordinal==219) completed=ReadFile(file.native,buffer,length,&native_written,nullptr);
+                        else completed=WriteFile(file.native,buffer,length,&native_written,nullptr);
+                        written=native_written;
+                        if(!completed) result=file_error(GetLastError());
+                        else if constexpr(Ordinal==219) {if(!written && length) result=end_of_file;}
                     }
-                } else if constexpr(Ordinal==236) result=write_protected;
-                else if(!(file.access&(0x80000000U|1U))) result=access_denied;
-                else if(file.entry.directory() && !file.device) result=0xC00000BA;
-                else if(length) {
+                } else if(length) {
                     const auto size=file_size(file);
                     if(offset>=size) result=end_of_file;
                     else {
@@ -2245,17 +2240,21 @@ struct Xbox::State {
                         const std::span destination(static_cast<std::byte*>(memory.access(output,written)),written);
                         if(file.device) disc->read(offset,destination);
                         else {disc->read(file.entry,offset,destination);correct_read(file,offset,destination);}
-                        file.position=offset+written;memory.store<std::uint64_t>(found->second.address+0x14,file.position);
                     }
+                }
+                if(!(file.options&0x30)) signal(found->second.address+0x38);
+                else if(result==success && written) {
+                    file.position=offset+written;memory.store<std::uint64_t>(found->second.address+0x14,file.position);
                 }
             } else if constexpr(Ordinal==196) result=disc_control(cpu,file,written);
             else {
                 const auto output=argument(cpu,5),length=argument(cpu,6),type=argument(cpu,7),pattern=argument(cpu,8);
                 if(!file.entry.directory()) result=0xC0000103;
+                else if(!(file.access&FILE_READ_DATA)) result=access_denied; // FILE_LIST_DIRECTORY
                 else if(type!=1 && type!=12) throw NativeBoundary(cpu.eip,std::format("unsupported directory information class {}",type));
                 else {
                     if(argument(cpu,9) || !file.listing_loaded) {
-                        file.pattern=pattern?counted_string(pattern):"*";
+                        if(!file.listing_loaded) file.pattern=pattern?counted_string(pattern):"*";
                         if(file.native!=INVALID_HANDLE_VALUE) {
                             file.listing.clear();
                             for(const auto& entry:std::filesystem::directory_iterator(file.host_path)) {
@@ -2323,6 +2322,7 @@ struct Xbox::State {
                 } else if(file.native==INVALID_HANDLE_VALUE) result=write_protected;
                 else if(type==19 || type==20) {
                     if(argument(cpu,3)<8) result=buffer_too_small;
+                    else if(!(file.access&FILE_WRITE_DATA)) result=access_denied;
                     else {
                         const auto size=memory.load<std::uint64_t>(argument(cpu,2));
                         if(size>INT64_MAX) result=invalid_parameter;
@@ -2342,6 +2342,7 @@ struct Xbox::State {
                     }
                 } else if(type==4) {
                     if(argument(cpu,3)<36) result=buffer_too_small;
+                    else if(!(file.access&FILE_WRITE_ATTRIBUTES)) result=access_denied;
                     else {
                         FILE_BASIC_INFO information{};const auto request=argument(cpu,2);
                         information.CreationTime.QuadPart=std::bit_cast<std::int64_t>(memory.load<std::uint64_t>(request));
@@ -2984,6 +2985,8 @@ struct Xbox::State {
                 gpu->snapshot();save_png(graphics->readback(),host.capture,true);result.capture_written=true;
             } catch(const std::exception& error) {result.capture_error=error.what();}
         }
+        if(!host.capture.empty() && !result.capture_written && result.capture_error.empty())
+            result.capture_error="Execution stopped before a frame was available for the requested screenshot";
         result.entry_returned=entry_returned; result.main_reached=dispatcher_entered;result.apcs_delivered=apcs_delivered;
         result.io.assign(io_trace.begin(),io_trace.end());
         result.last_failed_allocation=last_failed_allocation;
@@ -3027,7 +3030,7 @@ std::string check_services(Xbe& image,const std::filesystem::path& disc,const st
         throw std::runtime_error("Service checks require the verified XBE and a fresh output directory");
     std::filesystem::create_directories(output);
     std::vector<std::byte> ram(64*1024*1024);
-    image.load(std::span(ram).subspan(image.base,image.image_size));Memory memory(0,ram);
+    image.load_into_ram(ram);Memory memory(0,ram);
     XboxHost host;host.storage=output/"storage";
     Xbox xbox(image,memory,ram,disc,std::move(host));auto& s=*xbox.state_;
     Xbox::State::Thread issuer;issuer.host=&s;issuer.state=Xbox::State::ThreadState::running;s.current=&issuer;
@@ -3188,6 +3191,19 @@ std::string check_services(Xbe& image,const std::filesystem::path& disc,const st
         require(call(187,{handle})==success,"close transfer diagnostic file");
     }
     {
+        // Mirror the arguments at 308A25 and 308A4F, including the non-null
+        // empty search string produced by the original *.* path.
+        constexpr std::string_view directory="\\Device\\CdRom0\\";
+        std::memcpy(memory.access(scratch+0x100,directory.size()),directory.data(),directory.size());
+        memory.store<std::uint16_t>(scratch+0x80,static_cast<std::uint16_t>(directory.size()));
+        require(call(202,{scratch,0x100001,scratch+0x40,scratch+0x20,3,0x4021})==success,"open XISO root directory");
+        const auto handle=memory.load<std::uint32_t>(scratch);
+        memory.store<std::uint16_t>(scratch+0x80,0);
+        require(call(207,{handle,0,0,0,scratch+0x20,scratch+0x400,0x148,1,scratch+0x80,0})==success &&
+            memory.load<std::uint32_t>(scratch+0x400+60)>0,"XAPI *.* enumerates the disc");
+        require(call(187,{handle})==success,"close XISO directory");
+    }
+    {
         // Subtitle corrections reach guest memory through synchronous reads,
         // uncached and cached asynchronous reads; the cache keeps original bytes.
         constexpr std::string_view script="\\Device\\CdRom0\\media\\dlg\\scn9_e.bin";
@@ -3275,6 +3291,9 @@ std::string check_services(Xbe& image,const std::filesystem::path& disc,const st
     require(call(202,{scratch,FILE_READ_ATTRIBUTES|SYNCHRONIZE,scratch+0x40,scratch+0x20,0,0x20})==success,
         "open metadata-only handle first");
     const auto metadata_handle=memory.load<std::uint32_t>(scratch);
+    require(call(219,{metadata_handle,0,0,0,scratch+0x20,scratch+0x1000,16,scratch+0x30})==access_denied &&
+        call(236,{metadata_handle,0,0,0,scratch+0x20,scratch+0x1000,16,scratch+0x30})==access_denied,
+        "metadata handles cannot transfer save data");
     require(call(202,{scratch,FILE_GENERIC_WRITE|DELETE,scratch+0x40,scratch+0x20,0,2})==success,
         "metadata-only open allows exclusive writable open");
     const auto delete_handle=memory.load<std::uint32_t>(scratch);

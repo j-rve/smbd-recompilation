@@ -1,4 +1,5 @@
 #include "disc.h"
+#include "target.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -103,6 +104,12 @@ DiscEntry Disc::find(std::string_view path) {
     const auto entry = lookup(path);
     if (!entry) throw std::runtime_error("Disc file not found: " + std::string(path));
     return *entry;
+}
+DiscEntry Disc::verified_executable() {
+    const auto entry=find("default.xbe");
+    if(entry.directory() || entry.size!=target::file_size || sha256(entry)!=target::sha256)
+        throw std::runtime_error("Select the supported US Xbox release of Super Monkey Ball Deluxe.");
+    return entry;
 }
 void Disc::read(const DiscEntry& entry, std::uint64_t offset, std::span<std::byte> output) {
     if (entry.directory() || offset > entry.size || output.size() > entry.size-offset)

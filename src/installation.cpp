@@ -13,16 +13,12 @@
 
 namespace smbd {
 namespace {
-DiscEntry verified(Disc& disc) {
-    const auto entry=disc.find("default.xbe");
-    if(entry.size!=target::file_size || disc.sha256(entry)!=target::sha256)
-        throw std::runtime_error("Select the supported US Xbox release of Super Monkey Ball Deluxe.");
-    return entry;
-}
 void replace_file(const std::filesystem::path& temporary,const std::filesystem::path& output) {
 #ifdef _WIN32
-    if(!MoveFileExW(temporary.c_str(),output.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot save "+path_text(output)+std::format(" (Windows error {}).",GetLastError()));
+    if(!MoveFileExW(temporary.c_str(),output.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
+        const auto error=GetLastError();
+        throw std::runtime_error("Cannot save "+path_text(output)+std::format(" (Windows error {}).",error));
+    }
 #else
     std::filesystem::rename(temporary,output);
 #endif
@@ -34,6 +30,21 @@ struct Temporary {
     }
     ~Temporary() {std::error_code error;std::filesystem::remove(path,error);}
 };
+}
+void mark_install_staging(const std::filesystem::path& path) {
+    write_text(path/staging_marker,install_marker,false);
+}
+bool install_staging(const std::filesystem::path& path,std::string_view prefix) {
+    // A name alone cannot establish that an interrupted setup owns this folder.
+    const auto name=path_text(path.filename());
+    if(!name.starts_with(prefix) || name.size()==prefix.size() ||
+       name.find_first_not_of("0123456789",prefix.size())!=name.npos) return false;
+    const auto marker=path/staging_marker;
+    if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(marker)) ||
+       std::filesystem::file_size(marker)!=install_marker.size()) return false;
+    std::ifstream input(marker,std::ios::binary);
+    std::string text;
+    return std::getline(input,text) && text==install_marker;
 }
 void finish_install_manifest(const std::filesystem::path& root,const std::filesystem::path& staging,
                              const std::set<std::filesystem::path>& previous,const std::set<std::filesystem::path>& installed) {
@@ -51,10 +62,19 @@ void finish_install_manifest(const std::filesystem::path& root,const std::filesy
 }
 std::filesystem::path install_relative_path(std::string_view value,bool data) {
     const auto path=utf8_path(value);
-    if(path.empty() || path.is_absolute() || path.has_root_name() || path.has_root_directory() || value.find_first_of("\r\n\t:")!=std::string_view::npos)
+    if(path.empty() || !path.has_filename() || path.is_absolute() || path.has_root_name() || path.has_root_directory() ||
+       value.find_first_of("\r\n\t:")!=std::string_view::npos || value.contains('\0'))
         throw std::runtime_error("Invalid path in installation manifest.");
-    for(const auto& part:path) if(part==".." || part==".") throw std::runtime_error("Invalid installation path.");
-    const auto first=*path.begin();
+    for(const auto& part:path) {
+        if(part==".." || part==".") throw std::runtime_error("Invalid installation path.");
+#ifdef _WIN32
+        if(part.native().ends_with(L'.') || part.native().ends_with(L' ')) throw std::runtime_error("Invalid installation path.");
+#endif
+    }
+    auto first=path_text(*path.begin());
+#ifdef _WIN32
+    for(auto& c:first) if(c>='A' && c<='Z') c=char(c-'A'+'a');
+#endif
     if(first=="logs" || first=="captures" || (first=="data" && !(data && (path=="data/local/default.xbe" || path=="data/local/game.iso"))))
         throw std::runtime_error("The installation manifest includes private user data.");
     return path;
@@ -75,9 +95,28 @@ std::vector<PayloadEntry> payload_manifest(std::string_view text) {
     if(entries.empty()) throw std::runtime_error("Setup does not contain any game files.");
     return entries;
 }
+std::filesystem::path installed_disc(const std::filesystem::path& root,bool& copy) {
+    // The manifest tracks files owned by setup. A retained disc copy may no
+    // longer be the image selected in settings.
+    const auto settings=root/"data/local/settings.cfg",local=root/"data/local/game.iso";
+    std::error_code error;
+    if(std::filesystem::file_size(settings,error)<=settings_byte_limit && !error) {
+        std::ifstream input(settings);std::string line;
+        std::filesystem::path selected;
+        while(std::getline(input,line)) if(line.starts_with("disc=")) {
+            if(line.back()=='\r') line.pop_back();
+            selected=root/utf8_path(line.substr(5));
+        }
+        if(!selected.empty() && std::filesystem::is_regular_file(selected,error)) {
+            copy=copy && std::filesystem::equivalent(selected,local,error);
+            return selected;
+        }
+    }
+    return copy && std::filesystem::is_regular_file(local,error)?local:std::filesystem::path{};
+}
 std::string verify_install_disc(const std::filesystem::path& path,const InstallProgress& progress) {
     if(progress) progress(0,"Checking your game image");
-    Disc disc(path);verified(disc);
+    Disc disc(path);disc.verified_executable();
     if(progress) progress(100,"Game image verified");
     return std::format("{{\"format\":\"smbd-install-disc-v1\",\"passed\":true,\"source_sha256\":{},\"disc_bytes\":{}}}",json(target::sha256),disc.size());
 }
@@ -85,7 +124,7 @@ std::string install_game_files(const std::filesystem::path& iso,const std::files
                               const InstallProgress& progress,const std::atomic_bool* cancel) {
     const auto cancelled=[&] {if(cancel && cancel->load()) throw std::runtime_error("Installation cancelled. Your original game image and saves were kept.");};
     cancelled();
-    Disc disc(iso);const auto entry=verified(disc);
+    Disc disc(iso);const auto entry=disc.verified_executable();
     const auto root=std::filesystem::absolute(directory).lexically_normal();
     if(root==root.root_path() || std::filesystem::weakly_canonical(root)!=root)
         throw std::runtime_error("Choose an installation folder without links or junctions.");
@@ -93,7 +132,20 @@ std::string install_game_files(const std::filesystem::path& iso,const std::files
     if(std::filesystem::weakly_canonical(local)!=local) throw std::runtime_error("The game-data folder crosses a link or junction.");
     std::filesystem::create_directories(local);
     const auto executable=local/"default.xbe",settings=local/"settings.cfg",image=local/"game.iso";
-    auto disc_path=std::filesystem::absolute(iso).lexically_normal();
+    const auto disc_path=path_text(copy_disc?std::filesystem::path("data/local/game.iso"):std::filesystem::absolute(iso).lexically_normal());
+    if(disc_path.size()>=settings_path_capacity || disc_path.find_first_of("\r\n")!=std::string::npos)
+        throw std::runtime_error("The game-image path is too long or contains a line break.");
+    std::string preferences="executable=data/local/default.xbe\ndisc="+disc_path+'\n';
+    if(std::filesystem::exists(settings)) {
+        if(std::filesystem::file_size(settings)>settings_byte_limit) throw std::runtime_error("Existing settings file exceeds 16 KiB.");
+        std::ifstream input(settings,std::ios::binary);std::string line;
+        while(std::getline(input,line)) {
+            if(line.contains('\0')) throw std::runtime_error("Settings contain an embedded zero byte.");
+            if(!line.starts_with("executable=") && !line.starts_with("disc=")) preferences+=line+'\n';
+        }
+        if(input.bad() || !input.eof()) throw std::runtime_error("Cannot read existing settings.");
+    }
+    if(preferences.size()>settings_byte_limit) throw std::runtime_error("Updated settings would exceed 16 KiB.");
     if(progress) progress(0,copy_disc?"Copying your game image":"Preparing game files");
     const bool same_image=std::filesystem::exists(image) && std::filesystem::equivalent(iso,image);
     if(copy_disc && !same_image) {
@@ -111,23 +163,14 @@ std::string install_game_files(const std::filesystem::path& iso,const std::files
             if(progress && percent!=previous) {progress(percent,"Copying your game image");previous=percent;}
         }
         output.close();cancelled();
-        {Disc copied(temporary.path);verified(copied);}
+        {Disc copied(temporary.path);copied.verified_executable();}
         replace_file(temporary.path,image);
     }
-    if(copy_disc) disc_path=image;
     cancelled();
     Temporary extracted(local/"default.xbe.installing");disc.extract(entry,extracted.path);
     {File check(extracted.path);if(hash(check,0,check.size())!=target::sha256) throw std::runtime_error("Extracted game executable failed verification.");}
-    std::string preferences;
-    if(std::filesystem::exists(settings)) {
-        if(std::filesystem::file_size(settings)>16384) throw std::runtime_error("Existing settings file exceeds 16 KiB.");
-        std::ifstream input(settings);std::string line;
-        while(std::getline(input,line)) if(!line.starts_with("executable=") && !line.starts_with("disc=")) preferences+=line+'\n';
-    }
-    const auto path=path_text(copy_disc?std::filesystem::path("data/local/game.iso"):disc_path);
-    if(path.find_first_of("\r\n")!=std::string::npos) throw std::runtime_error("The game-image path contains a line break.");
     Temporary configured(local/"settings.cfg.installing");
-    write_text(configured.path,"executable=data/local/default.xbe\ndisc="+path+'\n'+preferences,false);
+    write_text(configured.path,preferences,false);
     cancelled();replace_file(extracted.path,executable);replace_file(configured.path,settings);
     if(progress) progress(100,"Game files ready");
     return std::format("{{\"format\":\"smbd-install-files-v1\",\"passed\":true,\"source_sha256\":{},\"copied_disc\":{},\"directory\":{}}}",json(target::sha256),copy_disc,json(path_text(root)));

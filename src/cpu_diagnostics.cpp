@@ -29,8 +29,7 @@ std::string probe_cpu(Xbe& image,const std::filesystem::path& capture,const std:
     std::string snapshot_hash;
     if(capture=="-") {
         original.resize(64*1024*1024);
-        if(std::uint64_t(image.base)+image.image_size>original.size()) throw std::runtime_error("CPU probe image exceeds memory");
-        image.load(std::span(original).subspan(image.base,image.image_size),false);
+        image.load_into_ram(original,false);
     } else {
         File metadata(capture/"capture.json"),snapshot(capture/"guest-memory.bin");
         if(metadata.size()>4096 || snapshot.size()!=64*1024*1024)

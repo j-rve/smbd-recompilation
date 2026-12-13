@@ -242,6 +242,7 @@ void Audio::region(std::uint32_t id,bool loop,std::uint32_t start,std::uint32_t 
     const auto first=frames(value.format,start),count=frames(value.format,bytes);
     const auto total=loop?value.play_frames:value.byte_count/value.format.block_align*(value.format.tag==0x69?64:1);
     if(first>total || count>total-first) throw std::runtime_error("Audio region exceeds its buffer");
+    if(loop && first==total) throw std::runtime_error("Audio loop must contain a complete sample block");
     if(loop){value.loop_start=first;value.loop_frames=count?count:total-first;}
     else {value.play_start=first;value.play_frames=count?count:total-first;value.cursor=0;value.loop_start=0;value.loop_frames=value.play_frames;}
 }
@@ -340,25 +341,25 @@ void Audio::mix_bins(std::span<float> output,unsigned frame_count) {
     for(auto& value:voices_) {
         if(!value.used || !value.playing || value.bus!=AudioBus::none) continue;
         const auto channels=value.format.channels;
+        const bool looping=value.loop && value.loop_frames;
+        const auto end=looping?value.loop_start+value.loop_frames:value.play_frames;
+        // Normalize after advancing, even at the end of a callback. The game
+        // can query the cursor before the mixer is called again.
+        const auto wrap=[&] {
+            value.cursor=value.loop_start+std::fmod(value.cursor-value.loop_start,static_cast<double>(value.loop_frames));
+            value.cached_block=UINT32_MAX;
+        };
+        if(looping && value.cursor>=end) wrap();
         std::array<std::array<float,2>,32> samples;unsigned count=0;
         for(;count<frame_count;++count) {
-            if(value.cursor>=value.play_frames) {
-                if(!value.loop || !value.loop_frames){value.playing=false;break;}
-                value.cursor=value.loop_start+std::fmod(value.cursor-value.loop_start,static_cast<double>(value.loop_frames));
-                value.cached_block=UINT32_MAX;
-            }
-            if(value.loop && value.cursor>=value.loop_start+value.loop_frames) {
-                value.cursor=value.loop_start+std::fmod(value.cursor-value.loop_start,static_cast<double>(value.loop_frames));
-                value.cached_block=UINT32_MAX;
-            }
+            if(value.cursor>=end) break;
             const auto first=static_cast<std::uint32_t>(value.cursor);
-            auto second=first+1;
-            if(value.loop && second>=value.loop_start+value.loop_frames) second=value.loop_start;
-            else second=std::min(second,value.play_frames-1);
+            const auto second=first+1<end?first+1:(looping?value.loop_start:first);
             const auto blend=static_cast<float>(value.cursor-first);
             const auto a=sample(value,value.play_start+first),b=sample(value,value.play_start+second);
             for(unsigned channel=0;channel<channels;++channel) samples[count][channel]=a[channel]+(b[channel]-a[channel])*blend;
             value.cursor+=value.step*value.spatial_pitch;
+            if(looping && value.cursor>=end) wrap();
             if(value.level_frames || value.level!=1) {
                 for(unsigned channel=0;channel<channels;++channel) samples[count][channel]*=value.level;
                 if(value.level_frames && !--value.level_frames) value.level=value.level_target;
@@ -367,7 +368,7 @@ void Audio::mix_bins(std::span<float> output,unsigned frame_count) {
         }
         mix_voice(value,std::span(samples).first(count),output,frame_count);
         if(value.stop_after_ramp && !value.level_frames) {value.stop_after_ramp=false;value.playing=false;}
-        if(!value.loop && value.cursor>=value.play_frames){value.cursor=value.play_frames;value.playing=false;}
+        if(!looping && value.cursor>=end){value.cursor=end;value.playing=false;}
     }
     for(unsigned bin=0;bin<32;++bin) {
         const auto gain=1.0f/(1U<<bin_headroom_[bin]);
@@ -428,7 +429,7 @@ std::string check_audio() {
     std::array<std::int16_t,2> bound{8192,-8192};const auto dynamic=audio.create(pcm);
     audio.bind(dynamic,std::as_bytes(std::span(bound)));bound[0]=16384;audio.play(dynamic,true);
     std::array<float,4> bound_mix{};audio.mix(bound_mix);
-    require(bound_mix==std::array<float,4>{0.5f,0.5f,-0.25f,-0.25f});audio.stop(dynamic);
+    require(bound_mix==std::array<float,4>{0.5f,0.5f,-0.25f,-0.25f} && audio.position(dynamic)==0);audio.stop(dynamic);
     std::array<std::byte,74> padded{};std::copy(block.begin(),block.end(),padded.begin());
     audio.bind(dynamic,padded);audio.format(dynamic,stereo_adpcm);audio.play(dynamic,false);audio.mix(recoded);
     require(recoded[0]==1/32.0f && recoded[1]==-1/32.0f && audio.position(dynamic)==72 && !audio.status(dynamic));audio.release(dynamic);

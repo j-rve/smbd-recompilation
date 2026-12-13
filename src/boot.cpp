@@ -6,7 +6,7 @@ namespace smbd {
 std::string check_boot(Xbe& image,const std::filesystem::path& disc,std::uint32_t budget,const std::filesystem::path& capture) {
     if (!budget || budget > 200000000) throw std::runtime_error("Boot diagnostic budget must be 1..200000000 checkpoints");
     std::vector<std::byte> ram(64 * 1024 * 1024);
-    image.load(std::span(ram).subspan(image.base, image.image_size));
+    image.load_into_ram(ram);
     Memory memory(0,ram);
     XboxHost host;
     host.capture=capture;

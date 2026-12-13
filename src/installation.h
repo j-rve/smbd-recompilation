@@ -16,6 +16,10 @@ std::string install_game_files(const std::filesystem::path& iso,const std::files
 
 // Release installers share one payload manifest and installation record format.
 inline constexpr std::string_view install_marker="SMBD-INSTALL-V1";
+inline constexpr auto staging_marker=".smbd-staging";
+bool install_staging(const std::filesystem::path&,std::string_view prefix=".installing-");
+void mark_install_staging(const std::filesystem::path&);
+std::filesystem::path installed_disc(const std::filesystem::path& root,bool& copy);
 struct PayloadEntry {std::filesystem::path path;std::uint64_t size;std::string digest;};
 // Validates a relative path from a payload or installation manifest. Only the
 // prepared executable and copied disc image may name data/ (with data=true).

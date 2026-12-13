@@ -151,7 +151,7 @@ void ClassicRolling::release(Audio& audio,unsigned player) {
 std::string check_rolling_sound(Xbe& image,const std::filesystem::path& disc_path,const std::filesystem::path& output) {
     if(!image.supported()) throw std::runtime_error("Rolling sound check requires the verified executable");
     Disc disc(disc_path);
-    if(disc.sha256(disc.find("default.xbe"))!=image.sha256) throw std::runtime_error("Disc executable does not match the verified target");
+    disc.verified_executable();
     // 581620 lists the three per-player layers as sound-table types 52..54;
     // 579960 maps those types to the effects allse.scp assigns to RUN01..03.
     const auto read32=[&](std::uint32_t address){const auto bytes=image.data(address,4);std::uint32_t value;std::memcpy(&value,bytes.data(),4);return value;};

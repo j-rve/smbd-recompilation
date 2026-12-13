@@ -166,8 +166,9 @@ std::string check_subtitles(const std::filesystem::path& path) {
     };
     for(const auto& file:files) {
         const auto entry=disc.find(std::format("media/dlg/{}",file.name));
+        require(!entry.directory() && entry.size==file.size,std::format("{} has the expected size",file.name));
         std::vector<std::byte> original(entry.size);disc.read(entry,0,original);
-        require(entry.size==file.size && sha256(original)==file.sha256,std::format("{} matches the verified disc",file.name));
+        require(sha256(original)==file.sha256,std::format("{} matches the verified disc",file.name));
         require(std::ranges::is_sorted(file.edits,{},&SubtitleEdit::offset),std::format("{} edits are ordered",file.name));
         auto corrected=original;
         const auto path_name=std::format("\\Device\\CdRom0\\media\\dlg\\{}",file.name);

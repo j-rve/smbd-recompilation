@@ -222,15 +222,27 @@ void register_install(const std::filesystem::path& root,std::optional<bool> desk
     const DWORD desktop_value=*desktop?1:0;
     RegSetValueExW(key,L"DesktopShortcut",0,REG_DWORD,reinterpret_cast<const BYTE*>(&desktop_value),sizeof(desktop_value));
 }
+constexpr std::string_view uninstall_prefix="smbd-uninstall-";
+void remove_uninstaller_copy(const std::filesystem::path& folder) {
+    const auto executable=folder/"Uninstall.exe";
+    if(!DeleteFileW(executable.c_str()) && GetLastError()!=ERROR_FILE_NOT_FOUND) return;
+    std::error_code ignored;
+    std::filesystem::remove(folder/smbd::staging_marker,ignored);
+    std::filesystem::remove(folder,ignored);
+}
 void remove_stale_uninstallers() {
-    // Earlier temporary uninstallers cannot delete themselves; remove idle ones.
-    // A copy that is still running stays, because Windows refuses the deletion.
+    // Earlier temporary uninstallers cannot delete themselves. Only remove
+    // copies from marked folders, and leave a running executable in place.
     std::error_code error;const auto directory=std::filesystem::temp_directory_path(error);if(error) return;
     for(std::filesystem::directory_iterator item(directory,error),end;!error && item!=end;item.increment(error)) {
-        const std::wstring_view name=item->path().filename().native();
-        if(!name.starts_with(L"smbd-uninstall-") || !name.ends_with(L".exe") || name.size()<=19) continue;
-        const auto digits=name.substr(15,name.size()-19);
-        if(std::ranges::all_of(digits,[](wchar_t c) {return c>=L'0' && c<=L'9';})) DeleteFileW(item->path().c_str());
+        const auto& path=item->path();
+        if(!path.filename().native().starts_with(L"smbd-uninstall-")) continue;
+        const auto flags=GetFileAttributesW(path.c_str());
+        if(flags==INVALID_FILE_ATTRIBUTES || !(flags&FILE_ATTRIBUTE_DIRECTORY) || (flags&FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        try {
+            if(smbd::install_staging(path,uninstall_prefix) && !std::filesystem::exists(path/".setup-lock"))
+                remove_uninstaller_copy(path);
+        } catch(const std::filesystem::filesystem_error&) {} // Temporary cleanup is optional.
     }
 }
 // Windows paths may differ only in letter case, as typed or as stored on disk.
@@ -240,8 +252,10 @@ bool same_path(const std::filesystem::path& a,const std::filesystem::path& b) {
 }
 bool linked(const std::filesystem::path& path) {return !same_path(std::filesystem::weakly_canonical(path),path);}
 bool empty_installation_folder(const std::filesystem::path& root) {
-    for(const auto& item:std::filesystem::directory_iterator(root))
-        if(!item.path().filename().native().starts_with(L".installing-")) return false;
+    for(const auto& item:std::filesystem::directory_iterator(root)) {
+        if(item.path().filename()==".setup-lock") continue; // Opened exclusively with CREATE_NEW.
+        if(!item.is_directory() || linked(item.path()) || !smbd::install_staging(item.path())) return false;
+    }
     return true;
 }
 void remove_stale_staging(const std::filesystem::path& root) {
@@ -249,8 +263,8 @@ void remove_stale_staging(const std::filesystem::path& root) {
     std::vector<std::filesystem::path> stale;
     for(const auto& item:std::filesystem::directory_iterator(root)) {
         const auto attributes=GetFileAttributesW(item.path().c_str());
-        if(item.path().filename().native().starts_with(L".installing-") && attributes!=INVALID_FILE_ATTRIBUTES &&
-           (attributes&FILE_ATTRIBUTE_DIRECTORY) && !(attributes&FILE_ATTRIBUTE_REPARSE_POINT)) stale.push_back(item.path());
+        if(attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_DIRECTORY) &&
+           !(attributes&FILE_ATTRIBUTE_REPARSE_POINT) && smbd::install_staging(item.path())) stale.push_back(item.path());
     }
     for(const auto& path:stale) std::filesystem::remove_all(path);
 }
@@ -265,7 +279,10 @@ void install(const std::filesystem::path& iso,const std::filesystem::path& chose
         throw std::runtime_error("Choose a shorter installation folder without links or junctions.");
     root=std::filesystem::weakly_canonical(root);
     if(same_path(module_path().parent_path(),root)) throw std::runtime_error("Run the downloaded Setup to update this installation.");
-    if(std::filesystem::exists(root) && !empty_installation_folder(root) && !std::filesystem::exists(root/"install-manifest.txt"))
+    report(1,0,"Checking your game image");smbd::verify_install_disc(iso);cancellation();report(1,100,"Game image verified");
+    std::filesystem::create_directories(root);
+    SetupLock lock(root);
+    if(!std::filesystem::exists(root/"install-manifest.txt") && !empty_installation_folder(root))
         throw std::runtime_error("Choose an empty folder, or the folder containing an existing installation.");
     std::set<std::filesystem::path> previous_files;
     if(std::filesystem::exists(root/"install-manifest.txt")) {
@@ -273,6 +290,7 @@ void install(const std::filesystem::path& iso,const std::filesystem::path& chose
         std::ifstream input(root/"install-manifest.txt");std::string line;std::getline(input,line);
         if(line!=marker) throw std::runtime_error("This folder belongs to another program. Choose an empty installation folder.");
         while(std::getline(input,line)) previous_files.insert(relative_path(line,true));
+        if(input.bad() || !input.eof()) throw std::runtime_error("Cannot read the previous installation manifest.");
     }
     const auto entries=payload();
     for(const auto& entry:entries) {
@@ -282,9 +300,6 @@ void install(const std::filesystem::path& iso,const std::filesystem::path& chose
     }
     for(const auto& file:previous_files) if(linked((root/file).parent_path())) throw std::runtime_error("An application folder crosses a link or junction.");
     if(linked(root/"data/local")) throw std::runtime_error("The game-data folder crosses a link or junction.");
-    report(1,0,"Checking your game image");smbd::verify_install_disc(iso);cancellation();report(1,100,"Game image verified");
-    std::filesystem::create_directories(root);
-    SetupLock lock(root);
     remove_stale_staging(root);
     const auto staging=root/std::format(".installing-{}",GetCurrentProcessId());
     if(!std::filesystem::create_directory(staging)) throw std::runtime_error("An installation is already using this folder.");
@@ -297,6 +312,7 @@ void install(const std::filesystem::path& iso,const std::filesystem::path& chose
                 std::filesystem::remove_all(path,error);
         }
     } cleanup{staging,root};
+    smbd::mark_install_staging(staging);
     report(2,0,"Installing application files");extract_payload(staging,entries);
     const auto preferences=root/"data/local/settings.cfg";
     if(std::filesystem::exists(preferences)) {
@@ -362,6 +378,7 @@ void uninstall(const std::filesystem::path& chosen) {
         if(linked((root/file).parent_path())) throw std::runtime_error("An uninstall path crosses a link or junction.");
         files.push_back(file);
     }
+    if(input.bad() || !input.eof()) throw std::runtime_error("Cannot read the uninstall manifest.");
     input.close();unsigned count=0;
     for(const auto& file:files) if(std::filesystem::exists(root/file)) {
         const auto handle=CreateFileW((root/file).c_str(),GENERIC_WRITE|DELETE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -414,15 +431,7 @@ Defaults defaults() {
             if(RegGetValueW(HKEY_CURRENT_USER,registry,L"DesktopShortcut",RRF_RT_REG_DWORD,nullptr,&desktop,&size)==ERROR_SUCCESS) result.desktop=desktop!=0;
         }
     }
-    if(std::filesystem::exists(result.folder/"data/local/game.iso") && result.copy) result.iso=result.folder/"data/local/game.iso";
-    else {
-        const auto settings=result.folder/"data/local/settings.cfg";
-        if(std::filesystem::exists(settings) && std::filesystem::file_size(settings)<16384) {
-            std::ifstream input(settings);std::string line;
-            while(std::getline(input,line)) if(line.starts_with("disc=")) result.iso=result.folder/smbd::utf8_path(line.substr(5));
-        }
-    }
-    if(!result.iso.empty() && !std::filesystem::exists(result.iso)) result.iso.clear();
+    result.iso=smbd::installed_disc(result.folder,result.copy);
     result.folder.make_preferred();return result;
 }
 void update_fonts() {
@@ -671,12 +680,19 @@ int wizard(const std::filesystem::path& preview={}) {
 }
 }
 int wmain(int argc,wchar_t** argv) {
+    const auto number=[](std::wstring_view argument) {
+        const auto text=smbd::utf8(argument);
+        unsigned value=0;
+        const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value);
+        if(parsed.ec!=std::errc{} || parsed.ptr!=text.data()+text.size()) throw std::runtime_error("Invalid numeric installer option");
+        return value;
+    };
     // Setup logs go to the user's temporary folder, not beside the downloaded program.
     {std::error_code error;const auto temporary=std::filesystem::temp_directory_path(error);if(!error) smbd::initialize_diagnostics(temporary/"smbd-setup-logs");}
     bool interactive=argc==1;
     try {
         if((argc==3 || (argc==5 && std::wstring_view(argv[3])==L"--dpi")) && (std::wstring_view(argv[1])==L"--preview" || std::wstring_view(argv[1])==L"--preview-progress")) {
-            if(argc==5) {preview_dpi=unsigned(std::stoul(argv[4]));if(preview_dpi<96 || preview_dpi>384) throw std::runtime_error("Preview DPI must be 96..384");}
+            if(argc==5) {preview_dpi=number(argv[4]);if(preview_dpi<96 || preview_dpi>384) throw std::runtime_error("Preview DPI must be 96..384");}
             if(std::wstring_view(argv[1])==L"--preview-progress") {state.running=true;state.stage=3;state.percent=47;state.phase=L"Copying your game image";started=GetTickCount64();}
             return wizard(argv[2]);
         }
@@ -687,7 +703,7 @@ int wmain(int argc,wchar_t** argv) {
                 if(option==L"--reference-disc") copy=false;
                 else if(option==L"--no-register") registration=false;
                 else if(option==L"--cancel-after-percent" && i+1<argc) {
-                    cancellation_percent=unsigned(std::stoul(argv[++i]));
+                    cancellation_percent=number(argv[++i]);
                     if(cancellation_percent>100) throw std::runtime_error("Cancellation percentage must be 0..100");
                 } else throw std::runtime_error("Unknown installer option");
             }
@@ -703,19 +719,27 @@ int wmain(int argc,wchar_t** argv) {
             bool silent=false;DWORD parent_id=0;
             for(std::size_t i=2;i<arguments.size();++i) {
                 if(arguments[i]==L"--silent") silent=true;
-                else if(arguments[i]==L"--wait" && i+1<arguments.size()) parent_id=DWORD(std::stoul(arguments[++i]));
+                else if(arguments[i]==L"--wait" && i+1<arguments.size()) parent_id=number(arguments[++i]);
                 else throw std::runtime_error("Unknown uninstaller option");
             }
             interactive=!silent;
-            remove_stale_uninstallers();
             if(same_path(self.parent_path(),uninstall_root)) {
                 // Windows cannot delete a running program: a temporary copy removes this one.
                 // A silent request therefore returns once that copy has started.
-                const auto temporary=std::filesystem::temp_directory_path()/std::format("smbd-uninstall-{}.exe",GetCurrentProcessId());
-                checked(CopyFileW(self.c_str(),temporary.c_str(),FALSE)!=FALSE,"Cannot start the uninstaller");
-                auto parameters=L"--uninstall \""+uninstall_root.native()+L"\" --wait "+std::to_wstring(GetCurrentProcessId());
-                if(silent) parameters+=L" --silent";
-                checked(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",temporary.c_str(),parameters.c_str(),nullptr,silent?SW_HIDE:SW_SHOWNORMAL))>32,"Cannot start the uninstaller");return 0;
+                remove_stale_uninstallers();
+                const auto folder=std::filesystem::temp_directory_path()/std::format("{}{}{}",uninstall_prefix,GetCurrentProcessId(),GetTickCount64());
+                if(!std::filesystem::create_directory(folder)) throw std::runtime_error("Cannot create the uninstaller folder");
+                try {
+                    SetupLock lock(folder);
+                    smbd::mark_install_staging(folder);
+                    const auto temporary=folder/"Uninstall.exe";
+                    checked(CopyFileW(self.c_str(),temporary.c_str(),TRUE)!=FALSE,"Cannot copy the uninstaller");
+                    auto parameters=L"--uninstall \""+uninstall_root.native()+L"\" --wait "+std::to_wstring(GetCurrentProcessId());
+                    if(silent) parameters+=L" --silent";
+                    const auto launched=ShellExecuteW(nullptr,L"open",temporary.c_str(),parameters.c_str(),nullptr,silent?SW_HIDE:SW_SHOWNORMAL);
+                    if(reinterpret_cast<INT_PTR>(launched)<=32) throw std::runtime_error("Cannot start the uninstaller");
+                } catch(...) {remove_uninstaller_copy(folder);throw;}
+                return 0;
             }
             if(parent_id) {
                 const auto parent=OpenProcess(SYNCHRONIZE,FALSE,parent_id);if(parent) {WaitForSingleObject(parent,10000);CloseHandle(parent);}

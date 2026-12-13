@@ -12,6 +12,8 @@
 
 namespace smbd {
 using Bytes = std::span<const std::byte>;
+// Shared by the settings reader, file picker and standalone installers.
+inline constexpr std::size_t settings_path_capacity=2048,settings_byte_limit=16*1024;
 
 class File {
 public:

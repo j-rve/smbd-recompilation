@@ -43,7 +43,7 @@ public:
     void event(const SDL_Event&);
     void update();
     void keyboard(bool enabled) {keyboard_=enabled;updated_=0;}
-    void capture_keyboard(bool captured) {capture_keyboard_=captured;}
+    void capture_keyboard(bool captured) {if(capture_keyboard_!=captured) {capture_keyboard_=captured;updated_=0;}}
     void capture(bool captured) {if(capture_all_!=captured) {capture_all_=captured;updated_=0;}}
     void bindings(const ControlBindings& value) {if(bindings_!=value) {bindings_=value;updated_=0;}}
     std::uint32_t connected() const;

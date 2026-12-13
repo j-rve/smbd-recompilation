@@ -1,6 +1,5 @@
 #include "pipeline.h"
 #include "disc.h"
-#include "target.h"
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -12,9 +11,7 @@ namespace smbd {
 std::string prepare_disc(const std::filesystem::path& image,
                          const std::filesystem::path& output, DiscExtraction extraction) {
     Disc disc(image);
-    const auto target_entry = disc.find("default.xbe");
-    if (target_entry.size != target::file_size || disc.sha256(target_entry) != target::sha256)
-        throw std::runtime_error("Disc executable differs from supported target");
+    const auto target_entry = disc.verified_executable();
     std::filesystem::create_directories(output);
     std::ofstream index(output / "disc-index.tsv", std::ios::binary);
     if (!index) throw std::runtime_error("Cannot create disc inventory");

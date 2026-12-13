@@ -17,6 +17,7 @@ public:
     explicit Disc(const std::filesystem::path& path);
     std::vector<DiscEntry> list(std::string_view directory = {});
     DiscEntry find(std::string_view path);
+    DiscEntry verified_executable();
     std::optional<DiscEntry> lookup(std::string_view path);
     void read(const DiscEntry& entry, std::uint64_t offset, std::span<std::byte> output);
     void read(std::uint64_t offset, std::span<std::byte> output) { file_.read(offset, output); }

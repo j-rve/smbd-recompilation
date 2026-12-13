@@ -157,6 +157,7 @@ std::string replay_frame(const std::filesystem::path& capture,const std::filesys
     records(capture/"draws.jsonl",[&](Json record) {
         const auto type=record.at("type").string();
         if(ended) throw std::runtime_error("Frame trace contains records after its footer");
+        if(!verified && type!="header") throw std::runtime_error("Frame trace must start with its header");
         if(type=="header") {
             if(verified || record.at("format").string()!="smbd-gpu-frame-v1" || record.at("source_sha256").string()!=sha)
                 throw std::runtime_error("Frame capture does not match the verified executable");
@@ -171,7 +172,11 @@ std::string replay_frame(const std::filesystem::path& capture,const std::filesys
                 setting(unlimited_render_distance,distance.text=="true")!=0,setting(upscaled_movies,movies.text=="true")!=0,
                 setting(upscaled_hud,hud.text=="true")!=0);
             verified=true;
-        } else if(type=="draw") ++trace_draws;
+        } else if(type=="draw") {
+            if(trace_draws>=2048 || record.at("draw").number()!=trace_draws)
+                throw std::runtime_error("Captured draws must be numbered consecutively starting at zero");
+            ++trace_draws;
+        }
         else if(type=="end") {
             ended=true;
             complete=record.at("truncated").text=="false" && record.at("draws").number()==trace_draws;
@@ -188,12 +193,15 @@ std::string replay_frame(const std::filesystem::path& capture,const std::filesys
             const auto zeta=(s.key[2]>>4)&15;
             s.native=renderer.create_target(s.width,s.height,(s.key[2]&15)==3?SurfaceColor::rgb565:SurfaceColor::rgba8,
                 zeta==0?SurfaceDepth::none:zeta==1?SurfaceDepth::z16:SurfaceDepth::z24s8,shared);
-            const auto id=record.at("resource").number();resources.emplace(id,s.native);surfaces.emplace(id,s);
+            const auto id=record.at("resource").number();
+            if(!resources.emplace(id,s.native).second) throw std::runtime_error("Duplicate captured surface");
+            surfaces.emplace(id,s);
             renderer.set_target(s.native);renderer.clear(0);
         }
         return true;
     });
     if(!verified || surfaces.empty()) throw std::runtime_error("Frame capture has no verified header or surfaces");
+    if(through!=UINT32_MAX && through>=trace_draws) throw std::runtime_error("No captured draw at the requested endpoint");
     struct Draw {
         std::array<std::uint32_t,2048> registers{};
         VertexProgram program;VertexConstants constants;ProgramVertex current;ProgramView view;
@@ -243,7 +251,18 @@ std::string replay_frame(const std::filesystem::path& capture,const std::filesys
             if(!resources.emplace(record.at("resource").number(),texture).second) throw std::runtime_error("Duplicate captured resource");
             if(record.at("interface",true).text=="true") mark_hud(texture);
         } else if(type=="interface") {
-            mark_hud(resources.at(record.at("resource").number()));
+            // Older captures can announce a HUD texture before its first
+            // use. Its eventual texture record already carries the flag.
+            const auto id=record.at("resource").number();
+            if(const auto found=resources.find(id);found!=resources.end()) mark_hud(found->second);
+        } else if(type=="release") {
+            const auto id=record.at("resource").number();
+            // Unused textures can be retired without ever being captured.
+            if(const auto found=resources.find(id);found!=resources.end()) {
+                if(surfaces.contains(id)) renderer.release_target(found->second);
+                else renderer.release_texture(found->second);
+                resources.erase(found);
+            }
         } else if(type=="clear" && only==UINT32_MAX) {
             last_target=resources.at(record.at("target").number());renderer.set_target(last_target);
             const auto value=record.at("depth_stencil").hex(),format=record.at("format").hex();
@@ -303,6 +322,8 @@ std::string replay_frame(const std::filesystem::path& capture,const std::filesys
             bool merge=join_arrays && pending && next.arrays && pending->arrays && next.command==pending->command+4 &&
                 next.first==pending->first+pending->count && next.registers==pending->registers && next.program==pending->program &&
                 next.layout==pending->layout && next.target==pending->target && next.strides==pending->strides && next.state.textures==pending->state.textures &&
+                next.state.primitive==pending->state.primitive && next.state.bounded_samples==pending->state.bounded_samples &&
+                next.state.sample_bounds==pending->state.sample_bounds &&
                 !std::memcmp(&next.constants,&pending->constants,sizeof(constants)) && !std::memcmp(&next.current,&pending->current,sizeof(current)) &&
                 !std::memcmp(&next.view,&pending->view,sizeof(view));
             for(unsigned i=0;merge && i<next.addresses.size();++i)
@@ -317,7 +338,7 @@ std::string replay_frame(const std::filesystem::path& capture,const std::filesys
                 pending->count+=next.count;pending->command=next.command;
             } else {emit();pending=std::move(next);}
             if(++selected>2048) throw std::runtime_error("Frame exceeds the captured draw bound");
-            if(only!=UINT32_MAX) return false;
+            if(only!=UINT32_MAX || draw==through) return false;
         }
         return true;
     });

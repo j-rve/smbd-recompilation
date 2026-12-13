@@ -37,6 +37,7 @@ public:
     std::vector<std::byte> data(std::uint32_t address, std::size_t count);
     const KernelImport* kernel_import(std::uint32_t address) const;
     void load(std::span<std::byte> destination, bool preload_only = true);
+    void load_into_ram(std::span<std::byte> ram, bool preload_only = true);
     void load_section(const Section&, std::span<std::byte> destination);
     std::string report();
     std::string references(std::uint32_t first,std::uint32_t end);

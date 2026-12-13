@@ -154,6 +154,11 @@ const KernelImport* Xbe::kernel_import(std::uint32_t address) const {
     const auto found = std::ranges::lower_bound(imports, address, {}, &KernelImport::address);
     return found != imports.end() && found->address == address ? &*found : nullptr;
 }
+void Xbe::load_into_ram(std::span<std::byte> ram, bool preload_only) {
+    if (base > ram.size() || image_size > ram.size() - base)
+        throw std::runtime_error("Executable image does not fit in guest RAM");
+    load(ram.subspan(base, image_size), preload_only);
+}
 void Xbe::load(std::span<std::byte> destination, bool preload_only) {
     if (!supported()) throw std::runtime_error("Loading requires the verified target executable");
     if (non_kernel_imports) throw std::runtime_error("Non-kernel imports need loader bindings");

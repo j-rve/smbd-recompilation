@@ -165,6 +165,9 @@ template<class T> T guest(std::span<const std::byte> ram,std::uint32_t address) 
     if(address>ram.size() || sizeof(T)>ram.size()-address) throw std::runtime_error("Guest activity field lies outside RAM");
     T value;std::memcpy(&value,ram.data()+address,sizeof(T));return value;
 }
+template<class T> T guest(File& snapshot,std::uint32_t address) {
+    T value;snapshot.read(address,std::as_writable_bytes(std::span(&value,1)));return value;
+}
 // Main modes, named MD_* by the table at 4773CC, and the game types that the
 // Main Game and party menus write through their tables at 435348/43534C.
 enum MainMode:std::int32_t {mode_title=0,mode_menus=1,mode_game=2,mode_test=3,mode_party=4,mode_options=5,mode_cutscenes=6,mode_replays=7};
@@ -192,8 +195,7 @@ std::string_view activity_line(std::string_view text) {
     while(size && (static_cast<unsigned char>(text[size])&0xC0)==0x80) --size;
     return text.substr(0,size);
 }
-}
-GameActivity read_game_activity(std::span<const std::byte> ram) {
+GameActivity activity_fields(auto& ram) {
     GameActivity activity;
     activity.main_mode=guest<std::int32_t>(ram,0x6C9364);
     activity.sub_mode=guest<std::int32_t>(ram,0x6C9354);
@@ -207,6 +209,9 @@ GameActivity read_game_activity(std::span<const std::byte> ram) {
     activity.scene=guest<std::int16_t>(ram,0x6C9288);
     return activity;
 }
+}
+GameActivity read_game_activity(std::span<const std::byte> ram) {return activity_fields(ram);}
+GameActivity read_game_activity(File& snapshot) {return activity_fields(snapshot);}
 StageNames load_stage_names(const std::filesystem::path& path) {
     // Every language file holds the same names; 83F50 indexes lines by stage id.
     Disc disc(path);

@@ -96,7 +96,10 @@ void Input::refresh() {
     SDL_free(ids);
 }
 void Input::event(const SDL_Event& event) {
-    if(event.type==SDL_EVENT_GAMEPAD_ADDED || event.type==SDL_EVENT_GAMEPAD_REMOVED) refresh();
+    if(event.type==SDL_EVENT_GAMEPAD_ADDED || event.type==SDL_EVENT_GAMEPAD_REMOVED) {refresh();updated_=0;}
+    if(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type==SDL_EVENT_GAMEPAD_BUTTON_UP ||
+       event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION || event.type==SDL_EVENT_GAMEPAD_REMAPPED ||
+       event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_KEY_UP) updated_=0;
     if(event.type==SDL_EVENT_QUIT || event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED) quit_requested=true;
 }
 void Input::update() {

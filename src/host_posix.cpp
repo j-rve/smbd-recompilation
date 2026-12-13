@@ -52,8 +52,9 @@ timespec timestamp(LARGE_INTEGER value) {
     return {value.QuadPart/10000000-epoch,(value.QuadPart%10000000)*100};
 }
 DWORD attributes(const struct stat& value) {
-    return (S_ISDIR(value.st_mode)?FILE_ATTRIBUTE_DIRECTORY:FILE_ATTRIBUTE_NORMAL)|
+    const DWORD flags=(S_ISDIR(value.st_mode)?FILE_ATTRIBUTE_DIRECTORY:0)|
         (S_ISLNK(value.st_mode)?FILE_ATTRIBUTE_REPARSE_POINT:0)|((value.st_mode&0222)?0:FILE_ATTRIBUTE_READONLY);
+    return flags?flags:FILE_ATTRIBUTE_NORMAL;
 }
 FILETIME creation_time(int fd,const struct stat& status) {
     std::uint64_t saved=0;
@@ -225,12 +226,12 @@ BOOL transfer(HANDLE file,void* buffer,DWORD count,DWORD* transferred,OVERLAPPED
 BOOL ReadFile(HANDLE file,void* buffer,DWORD count,DWORD* transferred,OVERLAPPED* overlap) {return transfer(file,buffer,count,transferred,overlap,false);}
 BOOL WriteFile(HANDLE file,const void* buffer,DWORD count,DWORD* transferred,OVERLAPPED* overlap) {return transfer(file,const_cast<void*>(buffer),count,transferred,overlap,true);}
 BOOL GetOverlappedResult(HANDLE,OVERLAPPED* overlap,DWORD* transferred,BOOL wait) {
+    if(!overlap->submitted) {last_error=ERROR_NOT_FOUND;return FALSE;}
     int error;
     while((error=aio_error(&overlap->io))==EINPROGRESS) {
         if(!wait) return failed(error);
         const aiocb* list[]={&overlap->io};if(aio_suspend(list,1,nullptr) && errno!=EINTR) return failed();
     }
-    if(!overlap->submitted) {last_error=ERROR_NOT_FOUND;return FALSE;}
     const auto result=aio_return(&overlap->io);overlap->submitted=false;
     if(error) return failed(error);if(result<0) return failed();*transferred=DWORD(result);return TRUE;
 }
@@ -247,7 +248,7 @@ BOOL FileTimeToSystemTime(const FILETIME* input,SYSTEMTIME* output) {
     *output={WORD(value.tm_year+1900),WORD(value.tm_mon+1),WORD(value.tm_wday),WORD(value.tm_mday),WORD(value.tm_hour),WORD(value.tm_min),WORD(value.tm_sec),WORD(ticks%10000000/10000)};return TRUE;
 }
 BOOL SystemTimeToFileTime(const SYSTEMTIME* input,FILETIME* output) {
-    if(input->wYear<1601 || input->wMonth<1 || input->wMonth>12 || input->wDay<1 || input->wDay>31 || input->wHour>23 || input->wMinute>59 || input->wSecond>59 || input->wMilliseconds>999) return FALSE;
+    if(input->wYear<1601 || input->wYear>30827 || input->wMonth<1 || input->wMonth>12 || input->wDay<1 || input->wDay>31 || input->wHour>23 || input->wMinute>59 || input->wSecond>59 || input->wMilliseconds>999) return FALSE;
     tm value{};value.tm_year=input->wYear-1900;value.tm_mon=input->wMonth-1;value.tm_mday=input->wDay;
     value.tm_hour=input->wHour;value.tm_min=input->wMinute;value.tm_sec=input->wSecond;
     const auto seconds=timegm(&value);

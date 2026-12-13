@@ -196,16 +196,20 @@ int tool_main(int argc, char** argv) {
             for(int i=5;i<argc;++i) {
                 const auto option=std::string_view(argv[i]);
                 if(option=="--join-arrays") {join_arrays=true;continue;}
-                if(option=="--tolerance" && i+1<argc) {tolerance=number(argv[++i]);continue;}
-                if(option=="--unlimited-render-distance" && i+1<argc) {unlimited_render_distance=number(argv[++i]);continue;}
-                if(option=="--upscaled-movies" && i+1<argc) {upscaled_movies=number(argv[++i]);continue;}
-                if(option=="--upscaled-hud" && i+1<argc) {upscaled_hud=number(argv[++i]);continue;}
-                if(option=="--sample-bounds" && i+1<argc) {sample_bounds=number(argv[++i]);continue;}
-                if((option=="--antialiasing" || option=="--anisotropy") && i+1<argc) {
-                    (option=="--antialiasing"?antialiasing:anisotropy)=number(argv[++i]);continue;
-                }
-                if((option!="--through" && option!="--draw") || i+1==argc) throw std::runtime_error(usage);
-                (option=="--through"?through:only)=number(argv[++i]);
+                if(i+1==argc) throw std::runtime_error(usage);
+                const auto value=number(argv[++i]);
+                // UINT32_MAX represents an omitted option in the replay API.
+                if(value==UINT32_MAX) throw std::runtime_error("Replay option exceeds its range");
+                if(option=="--tolerance") tolerance=value;
+                else if(option=="--unlimited-render-distance") unlimited_render_distance=value;
+                else if(option=="--upscaled-movies") upscaled_movies=value;
+                else if(option=="--upscaled-hud") upscaled_hud=value;
+                else if(option=="--sample-bounds") sample_bounds=value;
+                else if(option=="--antialiasing") antialiasing=value;
+                else if(option=="--anisotropy") anisotropy=value;
+                else if(option=="--through") through=value;
+                else if(option=="--draw") only=value;
+                else throw std::runtime_error(usage);
             }
             smbd::Xbe image(paths[2]);if(!image.supported()) throw std::runtime_error("Replay requires the verified executable");
             output=smbd::replay_frame(paths[3],paths[4],image.sha256,through,only,join_arrays,antialiasing,anisotropy,unlimited_render_distance,upscaled_movies,upscaled_hud,sample_bounds,tolerance);
@@ -263,11 +267,12 @@ int tool_main(int argc, char** argv) {
             if(output.find("\"passed\":false")!=std::string::npos) result=3;
         } else if(command=="inspect-presence" && argc>=4) {
             // Decodes the Rich Presence fields from frame captures' guest RAM.
+            smbd::Disc(paths[2]).verified_executable();
             const auto names=smbd::load_stage_names(paths[2]);
             output="{\"format\":\"smbd-presence-v1\",\"captures\":[";
             for(int i=3;i<argc;++i) {
                 smbd::File memory(paths[i]/"guest-memory.bin");
-                const auto activity=smbd::read_game_activity(memory.read(0,smbd::game_activity_bytes));
+                const auto activity=smbd::read_game_activity(memory);
                 const auto text=smbd::describe_activity(activity,names);
                 output+=std::format("{}{{\"capture\":{},\"main_mode\":{},\"sub_mode\":{},\"game_type\":{},\"difficulty\":{},\"course_flags\":\"0x{:08X}\",\"floor\":{},\"world\":{},\"stage\":{},\"scene\":{},\"stage_id\":{},\"details\":{},\"state\":{}}}",
                     i>3?",":"",smbd::json(smbd::path_text(paths[i])),activity.main_mode,activity.sub_mode,activity.game_type,activity.difficulty,activity.course_flags,
