@@ -80,6 +80,20 @@ std::string folded(std::string_view text) {
     for(auto& ch:result) ch=path_character(ch);
     return result;
 }
+// FATX (and the Windows host) compare names without regard to ASCII case. A
+// case-sensitive POSIX host must reuse an existing entry that differs only in
+// case, or a file the title created as STAGE201.lz is missing as stage201.lz.
+std::filesystem::path guest_child(const std::filesystem::path& parent,std::string_view name) {
+    auto exact=parent/std::string(name);
+#ifndef _WIN32
+    std::error_code error;
+    if(std::filesystem::symlink_status(exact,error).type()!=std::filesystem::file_type::not_found) return exact;
+    const auto key=folded(name);
+    for(std::filesystem::directory_iterator entry(parent,error),end;!error && entry!=end;entry.increment(error))
+        if(const auto candidate=entry->path().filename().string();folded(candidate)==key) return entry->path();
+#endif
+    return exact;
+}
 bool wildcard(std::string_view pattern,std::string_view name) {
     // XAPI 3089F2..308A09 turns *.* into a zero-length STRING, then
     // passes its address (not a null pointer) to NtQueryDirectoryFile.
@@ -1370,7 +1384,7 @@ struct Xbox::State {
             const auto base=folded(part.substr(0,part.find('.')));
             if(base=="CON" || base=="PRN" || base=="AUX" || base=="NUL" ||
                 (base.size()==4 && (base.starts_with("COM") || base.starts_with("LPT")) && base[3]>='1' && base[3]<='9')) return std::nullopt;
-            path/=std::string(part);
+            path=guest_child(path,part);
             if(!validate(path)) throw NativeBoundary(current->cpu.eip,"writable guest path crosses a reparse point");
             if(end==std::string_view::npos) break;
             start=end+1;
