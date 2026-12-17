@@ -40,6 +40,7 @@ constexpr std::uint32_t success=0,invalid_handle=0xC0000008,invalid_parameter=0x
     name_not_found=0xC0000034,access_denied=0xC0000022,write_protected=0xC00000A2,
     buffer_too_small=0xC0000023,no_media=0xC0000013,end_of_file=0xC0000011;
 constexpr std::uint32_t page=4096,kernel_base=0x80010000,return_sentinel=0xFFFFFFF0;
+constexpr unsigned max_directory_entries=4096;
 constexpr std::uint32_t memory_nozero=0x800000; // Xbox MEM_NOZERO, used by its heap allocator.
 void ui_canvas(Memory& memory,bool ultrawide) {
     // Original 16:9 layout records: width, height, canvas width/height,
@@ -79,20 +80,6 @@ std::string folded(std::string_view text) {
     std::string result(text);
     for(auto& ch:result) ch=path_character(ch);
     return result;
-}
-// FATX (and the Windows host) compare names without regard to ASCII case. A
-// case-sensitive POSIX host must reuse an existing entry that differs only in
-// case, or a file the title created as STAGE201.lz is missing as stage201.lz.
-std::filesystem::path guest_child(const std::filesystem::path& parent,std::string_view name) {
-    auto exact=parent/std::string(name);
-#ifndef _WIN32
-    std::error_code error;
-    if(std::filesystem::symlink_status(exact,error).type()!=std::filesystem::file_type::not_found) return exact;
-    const auto key=folded(name);
-    for(std::filesystem::directory_iterator entry(parent,error),end;!error && entry!=end;entry.increment(error))
-        if(const auto candidate=entry->path().filename().string();folded(candidate)==key) return entry->path();
-#endif
-    return exact;
 }
 bool wildcard(std::string_view pattern,std::string_view name) {
     // XAPI 3089F2..308A09 turns *.* into a zero-length STRING, then
@@ -1355,6 +1342,27 @@ struct Xbox::State {
         }
         return relative;
     }
+#ifndef _WIN32
+    // FATX ignores ASCII case. On a miss, reuse the only matching spelling.
+    // Picking the first of several matches could overwrite the wrong save.
+    std::filesystem::path match_guest_case(const std::filesystem::path& parent,std::string_view name) {
+        const auto key=folded(name);
+        std::filesystem::path match;
+        std::error_code error;
+        unsigned count=0;
+        for(std::filesystem::directory_iterator entry(parent,error),end;!error && entry!=end;entry.increment(error)) {
+            if(++count>max_directory_entries) throw NativeBoundary(current->cpu.eip,"native directory exceeds its bound");
+            if(!std::ranges::equal(entry->path().filename().native(),key,{},path_character)) continue;
+            if(!match.empty()) throw NativeBoundary(current->cpu.eip,std::format("ambiguous writable filename: {} and {}",
+                path_text(match),path_text(entry->path())));
+            match=entry->path();
+        }
+        // The utility drive resolves its title before creating the cache root.
+        if(error && error!=std::errc::no_such_file_or_directory)
+            throw NativeBoundary(current->cpu.eip,std::format("cannot list {}: {}",path_text(parent),error.message()));
+        return match;
+    }
+#endif
     std::optional<std::filesystem::path> writable_path(std::string_view name) {
         constexpr std::string_view root="\\DEVICE\\HARDDISK0\\PARTITION";
         const auto key=folded(name);
@@ -1364,14 +1372,24 @@ struct Xbox::State {
         const auto prefix_size=root.size()+1;
         if(key.size()>prefix_size && key[prefix_size]!='\\') return std::nullopt;
         auto path=user_root;
-        auto validate=[&](const std::filesystem::path& candidate) {
-            const auto attributes=GetFileAttributesW(candidate.c_str());
+        auto resolve=[&](std::string_view part={}) {
+            if(!part.empty()) path/=part;
+            auto attributes=GetFileAttributesW(path.c_str());
+#ifndef _WIN32
+            if(!part.empty() && attributes==INVALID_FILE_ATTRIBUTES && GetLastError()==ERROR_FILE_NOT_FOUND) {
+                auto match=match_guest_case(path.parent_path(),part);
+                if(!match.empty()) {
+                    path=std::move(match);
+                    attributes=GetFileAttributesW(path.c_str());
+                }
+            }
+#endif
             return attributes==INVALID_FILE_ATTRIBUTES || !(attributes&FILE_ATTRIBUTE_REPARSE_POINT);
         };
-        if(!validate(path)) throw NativeBoundary(current->cpu.eip,"native storage root is a reparse point");
+        if(!resolve()) throw NativeBoundary(current->cpu.eip,"native storage root is a reparse point");
         if(partition!='1') {
-            path/="CACHE";if(!validate(path)) throw NativeBoundary(current->cpu.eip,"native cache root is a reparse point");
-            path/="PARTITION"+std::string(1,partition);if(!validate(path)) throw NativeBoundary(current->cpu.eip,"native cache partition is a reparse point");
+            path/="CACHE";if(!resolve()) throw NativeBoundary(current->cpu.eip,"native cache root is a reparse point");
+            path/="PARTITION"+std::string(1,partition);if(!resolve()) throw NativeBoundary(current->cpu.eip,"native cache partition is a reparse point");
         }
         std::size_t start=prefix_size+1;
         while(start<name.size()) {
@@ -1384,8 +1402,7 @@ struct Xbox::State {
             const auto base=folded(part.substr(0,part.find('.')));
             if(base=="CON" || base=="PRN" || base=="AUX" || base=="NUL" ||
                 (base.size()==4 && (base.starts_with("COM") || base.starts_with("LPT")) && base[3]>='1' && base[3]<='9')) return std::nullopt;
-            path=guest_child(path,part);
-            if(!validate(path)) throw NativeBoundary(current->cpu.eip,"writable guest path crosses a reparse point");
+            if(!resolve(part)) throw NativeBoundary(current->cpu.eip,"writable guest path crosses a reparse point");
             if(end==std::string_view::npos) break;
             start=end+1;
         }
@@ -2272,7 +2289,7 @@ struct Xbox::State {
                         if(file.native!=INVALID_HANDLE_VALUE) {
                             file.listing.clear();
                             for(const auto& entry:std::filesystem::directory_iterator(file.host_path)) {
-                                if(file.listing.size()>=4096 || entry.is_symlink()) throw NativeBoundary(cpu.eip,"native directory exceeds its bound or contains a link");
+                                if(file.listing.size()>=max_directory_entries || entry.is_symlink()) throw NativeBoundary(cpu.eip,"native directory exceeds its bound or contains a link");
                                 const auto size=entry.is_directory()?0:entry.file_size();
                                 if(size>UINT32_MAX) throw NativeBoundary(cpu.eip,"native directory contains a file larger than Xbox supports");
                                 const auto attributes=GetFileAttributesW(entry.path().c_str());
