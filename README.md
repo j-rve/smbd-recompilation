@@ -10,7 +10,7 @@
 
 An unofficial native version of the original Xbox game for Windows, Linux x86-64, and Steam Deck, built around accurate gameplay, original presentation, and enhancements. This fan project is independent of SEGA. You must provide your own US Xbox game disc image. Original game files are not distributed here.
 
-**[Release 1.1.0](https://github.com/timftw21/smbd-recompilation/releases/tag/v1.1.0)** is available for [Windows x64](#windows-x64) and [Linux x86-64](#linux-x86-64). Steam Deck users can [build from source](#building-on-linux-and-steam-deck).
+**[Release 1.1.1](https://github.com/timftw21/smbd-recompilation/releases/tag/v1.1.1)** is available for [Windows x64](#windows-x64) and [Linux x86-64](#linux-x86-64). Steam Deck users can [build from source](#building-on-linux-and-steam-deck).
 
 ## AI disclosure
 
@@ -26,16 +26,12 @@ OpenAI Codex and Anthropic Claude have assisted with development and research. C
 
 ## Current status
 
-### Changes in 1.1.0
+### Changes in 1.1.1
 
-- Controller changes take effect on the next input read. Previously, a button press, remap, or reconnect could leave the game reading the old state for up to 8 ms.
-- Audio loops wrap at the correct sample, including when a loop ends exactly at the end of a mixing buffer.
-- The game checks that the entire executable fits in memory before loading it. Save operations check access and sharing permissions before modifying files.
-- Windows and Linux setup preserve preferences during repairs and use the disc image you select, even when an older copy is present.
-- Frame replay restores HUD textures more reliably and stops at the requested draw. Automated captures report missing output files.
-- Updated SDL to 3.4.22 and Dear ImGui to 1.93.1. Linux builds use DXVK Native 3.2.1 and vkd3d-shader 2.2.
+- Fixed an `ADXF_Open Fail` error when retrying a stage on Linux. The game could save a level as `STAGE201.lz` and then look for `stage201.lz`. It now finds the cached file even when the capitalization changes.
+- If two files differ only in capitalization and neither matches exactly, the game reports both names so it won't overwrite the wrong file.
 
-See the [source audit](knowledge/source_audit_2026-12-11.md) for the fixes, checks, and remaining gaps.
+Thanks to [@j-rve](https://github.com/j-rve) for the fix in [PR #7](https://github.com/timftw21/smbd-recompilation/pull/7).
 
 ### Known issues
 
@@ -67,7 +63,7 @@ See the [source audit](knowledge/source_audit_2026-12-11.md) for the fixes, chec
 
 You need a Direct3D 11-capable graphics card and an XISO image of the **US Xbox release of Super Monkey Ball Deluxe**. A full raw-disc dump must first be converted to XISO. The executable is checked against [the supported-target registry](knowledge/supported_target.json).
 
-**[Download the 1.1.0 Windows installer](https://github.com/timftw21/smbd-recompilation/releases/download/v1.1.0/smbd-1.1.0-windows-x64-setup.exe)** · [Release notes and SHA-256 checksum](https://github.com/timftw21/smbd-recompilation/releases/tag/v1.1.0)
+**[Download the 1.1.1 Windows installer](https://github.com/timftw21/smbd-recompilation/releases/download/v1.1.1/smbd-1.1.1-windows-x64-setup.exe)** · [Release notes and SHA-256 checksum](https://github.com/timftw21/smbd-recompilation/releases/tag/v1.1.1)
 
 1. Run the installer and select your US Xbox XISO image.
 2. Choose an installation folder. You can keep a copy of the image with the game and create a desktop shortcut.
@@ -102,9 +98,9 @@ In **Game Files**, select your disc image and the prepared `data/local/default.x
 
 You need a Vulkan 1.4 driver compatible with DXVK 3.2.1 and a distribution with glibc 2.38 and GCC 13.2's libstdc++ or newer, such as Ubuntu 24.04, Fedora 39, Debian 13, or a current Arch-based system.
 
-**[Download the 1.1.0 Linux installer](https://github.com/timftw21/smbd-recompilation/releases/download/v1.1.0/smbd-1.1.0-linux-x64-setup)** · [Release notes and SHA-256 checksum](https://github.com/timftw21/smbd-recompilation/releases/tag/v1.1.0)
+**[Download the 1.1.1 Linux installer](https://github.com/timftw21/smbd-recompilation/releases/download/v1.1.1/smbd-1.1.1-linux-x64-setup)** · [Release notes and SHA-256 checksum](https://github.com/timftw21/smbd-recompilation/releases/tag/v1.1.1)
 
-Allow the download to run as a program, either in your file manager's file properties or with `chmod +x smbd-1.1.0-linux-x64-setup`.
+Allow the download to run as a program, either in your file manager's file properties or with `chmod +x smbd-1.1.1-linux-x64-setup`.
 
 1. Open the installer and select your US Xbox XISO image. You can also drag the image onto the window.
 2. Choose an installation folder. You can keep a copy of the image with the game and create a desktop shortcut.
@@ -115,14 +111,14 @@ The default installation is in `~/.local/share/Super Monkey Ball Deluxe`. The in
 
 #### Portable AppImage
 
-**[Download the 1.1.0 Linux AppImage](https://github.com/timftw21/smbd-recompilation/releases/download/v1.1.0/smbd-1.1.0-linux-x86_64.AppImage)** · [SHA-256 checksum](https://github.com/timftw21/smbd-recompilation/releases/download/v1.1.0/smbd-1.1.0-linux-x86_64.AppImage.sha256)
+**[Download the 1.1.1 Linux AppImage](https://github.com/timftw21/smbd-recompilation/releases/download/v1.1.1/smbd-1.1.1-linux-x86_64.AppImage)** · [SHA-256 checksum](https://github.com/timftw21/smbd-recompilation/releases/download/v1.1.1/smbd-1.1.1-linux-x86_64.AppImage.sha256)
 
 Make the AppImage executable and import your US Xbox XISO once. Keep the disc image at the selected path. On subsequent launches, open the AppImage and choose **Play game**.
 
 ```sh
-chmod +x smbd-1.1.0-linux-x86_64.AppImage
-./smbd-1.1.0-linux-x86_64.AppImage --import-disc "/path/to/game.xiso.iso"
-./smbd-1.1.0-linux-x86_64.AppImage
+chmod +x smbd-1.1.1-linux-x86_64.AppImage
+./smbd-1.1.1-linux-x86_64.AppImage --import-disc "/path/to/game.xiso.iso"
+./smbd-1.1.1-linux-x86_64.AppImage
 ```
 
 Settings, saves, and the verified game executable are stored under `~/.local/share/smbd-recompilation`, or under `$XDG_DATA_HOME/smbd-recompilation` if configured. You can move or replace the AppImage and keep this data. Build instructions are in [BUILDING.txt](BUILDING.txt).
