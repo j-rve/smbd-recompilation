@@ -125,7 +125,7 @@ fs::path installation_root(const fs::path& chosen) {
     // Links above the selected folder are resolved once, such as /home on
     // Fedora Atomic; none may appear inside it.
     const auto root=fs::weakly_canonical(fs::absolute(expand(text)));
-    if(root==root.root_path() || root==home()) throw std::runtime_error("Choose a separate folder for the game.");
+    if(root==root.root_path() || root==fs::weakly_canonical(home())) throw std::runtime_error("Choose a separate folder for the game.");
     return root;
 }
 bool empty_installation_folder(const fs::path& root) {

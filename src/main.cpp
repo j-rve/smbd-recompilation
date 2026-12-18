@@ -82,7 +82,8 @@ int run(int argc,char** argv,bool restarting=false) {
     const auto assets=application_root();
     auto root=assets;
 #ifdef __linux__
-    if(const char* data=std::getenv("SMBD_DATA_DIR");data && *data) root=data;
+    // Links above the data folder (a symlinked $HOME) are resolved once; storage checks reject links below it.
+    if(const char* data=std::getenv("SMBD_DATA_DIR");data && *data) root=std::filesystem::weakly_canonical(std::filesystem::absolute(data));
 #endif
     std::filesystem::path settings_path=root/"data/local/settings.cfg",settings_capture,executable_override,disc_override;
     bool hidden=false,stop_after_input=false,muted=false,capture_at_set=false,performance_limits_set=false,trace_storage=false;
