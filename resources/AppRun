@@ -5,10 +5,13 @@ case ${XDG_DATA_HOME:-} in
     /*) data=$XDG_DATA_HOME ;;
     *) data=${HOME:?}/.local/share ;;
 esac
-export SMBD_DATA_DIR="$data/smbd-recompilation"
+mkdir -p -- "$data/smbd-recompilation/logs"
+# The game rejects storage paths that cross links, so resolve links above the
+# data folder once, such as a symlinked $HOME or /home on Fedora Atomic.
+SMBD_DATA_DIR=$(readlink -f -- "$data/smbd-recompilation")
+export SMBD_DATA_DIR
 export LD_LIBRARY_PATH="$appdir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export DXVK_LOG_PATH="${DXVK_LOG_PATH:-$SMBD_DATA_DIR/logs}"
-mkdir -p -- "$SMBD_DATA_DIR/logs"
 
 case ${1:-} in
     --import-disc)
